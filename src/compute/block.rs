@@ -38,6 +38,7 @@ pub fn compute_block_align_content_offset(align_content: AlignContent, free_spac
 }
 
 /// Context for positioning Block and Float boxes within a Block Formatting Context
+#[derive(Clone)]
 pub struct BlockFormattingContext {
     /// The float positioning context that handles positioning floats within this Block Formatting Context
     #[cfg(feature = "float_layout")]
@@ -51,6 +52,15 @@ impl Default for BlockFormattingContext {
             float_context: FloatContext::new(),
         }
     }
+}
+
+/// The float-placement state of a block, so an experimental layout pass (for example a line
+/// layout retried at another width for `text-wrap: balance`) can be discarded without leaving
+/// its floats behind in the formatting context.
+#[derive(Clone)]
+pub struct FloatPlacementState {
+    formatting_context: BlockFormattingContext,
+    content_contribution: f32,
 }
 
 impl BlockFormattingContext {
@@ -301,6 +311,24 @@ impl BlockContext<'_> {
     /// Returns the height that descendent floats consume
     pub fn floated_content_height_contribution(&self) -> f32 {
         self.float_content_contribution
+    }
+
+    /// A copy of the float-placement state, to be restored with [`Self::restore_float_state`].
+    ///
+    /// Taking and restoring a state lets a caller lay content out several times (for example
+    /// to balance line widths) and keep only the last attempt's floats.
+    pub fn save_float_state(&self) -> FloatPlacementState {
+        FloatPlacementState {
+            formatting_context: self.bfc.clone(),
+            content_contribution: self.float_content_contribution,
+        }
+    }
+
+    /// Restore a state from [`Self::save_float_state`], discarding the floats placed and the
+    /// height accumulated since it was taken.
+    pub fn restore_float_state(&mut self, state: FloatPlacementState) {
+        *self.bfc = state.formatting_context;
+        self.float_content_contribution = state.content_contribution;
     }
 }
 
