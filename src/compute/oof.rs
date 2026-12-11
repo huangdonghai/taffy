@@ -651,6 +651,7 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
     }
     .maybe_clamp(min_size, max_size);
 
+    let oof_fragment = tree.oof_fragment_context(candidate.node);
     let layout_input = LayoutInput {
         known_dimensions: final_size.map(Some),
         known_dimensions_are_definite: Size { width: true, height: true },
@@ -660,13 +661,16 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
         axis: RequestedAxis::Both,
         run_mode: RunMode::PerformLayout,
         vertical_margins_are_collapsible: Line::FALSE,
-        fragmentainer: None,
-        break_token: None,
+        fragmentainer: oof_fragment.map(|(fragmentainer, _)| fragmentainer),
+        break_token: oof_fragment.and_then(|(_, token)| token),
         page_name: None,
         running_page_name: None,
     };
     before_layout(tree, &layout_input);
     let mut layout_output = tree.compute_child_layout(candidate.node, layout_input);
+    if let Some(token) = layout_output.break_token {
+        tree.record_oof_fragment_token(candidate.node, token);
+    }
 
     // Resolve auto margins <https://www.w3.org/TR/css-position-3/#abspos-margins>
     let horizontal_margin = horizontal.resolve_margins(final_size.width);

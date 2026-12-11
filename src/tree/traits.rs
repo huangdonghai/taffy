@@ -126,7 +126,10 @@
 //! }
 //! ```
 //!
-use super::{DetailedLayoutInfo, Layout, LayoutInput, LayoutOutput, NodeId, RequestedAxis, RunMode, SizingMode};
+use super::{
+    BreakToken, DetailedLayoutInfo, Fragmentainer, Layout, LayoutInput, LayoutOutput, NodeId,
+    RequestedAxis, RunMode, SizingMode,
+};
 use crate::debug::debug_log;
 use crate::geometry::{AbsoluteAxis, Line, Size};
 use crate::style::{AvailableSpace, CoreStyle, OofItemStyle};
@@ -231,6 +234,18 @@ pub trait LayoutContainingBlock: LayoutPartialTree {
     ///
     /// Interpreted in the containing block's axes (see [`LayoutPartialTree::get_core_container_style`]).
     fn get_oof_item_style(&self, node_id: NodeId) -> Self::OofItemStyle<'_>;
+
+    /// The fragmentainer and resume token for an out-of-flow box laid out on this page.
+    ///
+    /// `None` keeps the unfragmented behaviour: the box is laid out once against its containing
+    /// block and repeated or skipped by the caller. A page driver that fragments out-of-flow
+    /// content supplies the page's fragmentainer and the token the box resumed at.
+    fn oof_fragment_context(&self, _node_id: NodeId) -> Option<(Fragmentainer, Option<BreakToken>)> {
+        None
+    }
+
+    /// Record the token an out-of-flow box resumes at on the next page.
+    fn record_oof_fragment_token(&mut self, _node_id: NodeId, _token: BreakToken) {}
 
     /// Clear the list of out-of-flow (absolute/fixed) boxes whose containing block is `node_id`.
     ///
