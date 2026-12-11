@@ -429,6 +429,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 fragmentainer: None,
                 break_token: None,
                 page_name: None,
+                running_page_name: None,
             },
         )
         .size
@@ -461,6 +462,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 fragmentainer: None,
                 break_token: None,
                 page_name: None,
+                running_page_name: None,
             },
         )
         .size
@@ -491,6 +493,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 fragmentainer: None,
                 break_token: None,
                 page_name: None,
+                running_page_name: None,
             },
         )
     }

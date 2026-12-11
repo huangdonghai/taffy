@@ -564,6 +564,7 @@ fn compute_inner(
         fragmentainer,
         break_token,
         page_name: input_page_name,
+        running_page_name: input_running_page,
         ..
     } = inputs;
 
@@ -677,9 +678,12 @@ fn compute_inner(
     // content actually resumed under (the token's, when the page continues). A wrapper's name
     // does not propagate to its following siblings, so these are not the same thing.
     let inherited_page_name = own_page_name.or(input_page_name);
-    let current_page_name = break_token
-        .and_then(|token| token.page_name)
-        .or(inherited_page_name);
+    // The page's name sequence is global: a wrapper's own name is inherited by its content but
+    // does not restart the name the flow has already used on this page.
+    let current_page_name = match break_token {
+        Some(token) => token.page_name,
+        None => input_running_page.unwrap_or(inherited_page_name),
+    };
 
     // 1. Generate items
     let mut items = generate_item_list(tree, node_id, container_content_box_size);
@@ -731,6 +735,7 @@ fn compute_inner(
         mut first_baseline,
         break_token,
         page_name,
+        has_page_content,
     ) = perform_final_layout_on_in_flow_children(
         tree,
         run_mode,
@@ -753,6 +758,7 @@ fn compute_inner(
         break_token,
         inherited_page_name,
         current_page_name,
+        input_running_page.is_some(),
     );
 
     // Root BFCs contain floats
@@ -873,6 +879,7 @@ fn compute_inner(
         break_token,
         consumed_block_size: if fragmentainer.is_some() { intrinsic_outer_height } else { 0.0 },
         page_name,
+        has_page_content,
     };
 
     // Short-circuit if computing size.
@@ -1209,6 +1216,7 @@ fn perform_final_layout_on_in_flow_children(
     incoming_token: Option<BreakToken>,
     inherited_page_name: Option<u64>,
     current_page_name: Option<u64>,
+    page_has_content: bool,
 ) -> (
     Rect<f32>,
     f32,
@@ -1217,6 +1225,7 @@ fn perform_final_layout_on_in_flow_children(
     Option<f32>,
     Option<BreakToken>,
     Option<u64>,
+    bool,
 ) {
     // Resolve container_inner_width for sizing child nodes using initial content_box_inset
     let container_inner_width = (container_outer_width - resolved_content_box_inset.horizontal_axis_sum()).max(0.0);
@@ -1286,6 +1295,7 @@ fn perform_final_layout_on_in_flow_children(
     let inherited_page = inherited_page_name;
     let mut current_page = current_page_name;
     let mut saw_content = false;
+    let mut has_page_content = page_has_content;
 
     #[cfg(feature = "float_layout")]
     let mut has_active_floats = block_ctx.has_active_floats(committed_y_offset);
@@ -1333,32 +1343,17 @@ fn perform_final_layout_on_in_flow_children(
         }
 
         // A change of page name forces a break before the content that changes it (CSS Page 3
-        // §6.5). A wrapper's own name applies to its content, so the break falls before the
-        // wrapper; a name on content itself falls before that content.
+        // §6.5). Only a box that holds content of its own names a page; a wrapper's `page`
+        // belongs to the content inside it, where the break is placed, so a wrapper whose
+        // descendant returns to the running name breaks nothing.
         if fragment_limit.is_some()
+            && item.names_page
             && !item.position.is_out_of_flow()
             && !item_is_float
             && this_child_token.is_none()
         {
-            let page_has_content = match fragmentainer {
-                Some(fragmentainer) => {
-                    !fragmentainer.is_first
-                        || committed_y_offset > resolved_content_box_inset.top + 0.5
-                }
-                None => false,
-            };
-            let child_page = if item.names_page {
-                item.page_name.or(inherited_page)
-            } else {
-                item.page_name
-            };
-            // A wrapper with no `page` of its own does not name the page; only content does.
-            let changes_name = if item.names_page {
-                child_page != current_page
-            } else {
-                child_page.is_some() && child_page != current_page
-            };
-            if changes_name && page_has_content {
+            let child_page = item.page_name.or(inherited_page);
+            if has_page_content && child_page != current_page {
                 outgoing_token = Some(BreakToken {
                     kind: BreakTokenKind::Block,
                     node: node_id,
@@ -1772,6 +1767,7 @@ fn perform_final_layout_on_in_flow_children(
                 fragmentainer: child_fragmentainer,
                 break_token: this_child_token,
                 page_name: inherited_page,
+                running_page_name: has_page_content.then_some(current_page),
             };
 
             #[cfg(feature = "float_layout")]
@@ -1820,6 +1816,7 @@ fn perform_final_layout_on_in_flow_children(
             item.oof_candidates = item_layout.oof_candidates.take();
             let item_break_token = item_layout.break_token;
             let item_page_name = item_layout.page_name;
+            let item_has_page_content = item_layout.has_page_content;
             let final_size = item_layout.size;
 
             // An inline root that places no line and asks to continue from line 0 is asking to
@@ -2195,11 +2192,14 @@ fn perform_final_layout_on_in_flow_children(
             // its own `page` value (or keeps the inherited one).
             if !item_is_float && !item.position.is_out_of_flow() {
                 if item.names_page {
-                    current_page = item.page_name.or(inherited_page);
+                    let used = item.page_name.or(inherited_page);
+                    current_page = used;
                     saw_content = true;
-                } else if let Some(name) = item_page_name {
-                    current_page = Some(name);
+                    has_page_content = true;
+                } else if item_has_page_content {
+                    current_page = item_page_name;
                     saw_content = true;
+                    has_page_content = true;
                 }
             }
 
@@ -2245,6 +2245,8 @@ fn perform_final_layout_on_in_flow_children(
 
     committed_y_offset += resolved_content_box_inset.bottom + bottom_y_margin_offset;
     let content_height = f32_max(0.0, committed_y_offset);
+    // The last name the flow used on this fragment: the page's own name for the fragment and
+    // the running name its parent continues with on this page are the same value.
     let page_name = if saw_content { current_page } else { None };
     (
         inflow_overflow_rect,
@@ -2254,5 +2256,6 @@ fn perform_final_layout_on_in_flow_children(
         first_baseline,
         outgoing_token,
         page_name,
+        saw_content,
     )
 }

@@ -264,6 +264,15 @@ pub struct LayoutInput {
     /// `Some` is a hash of the CSS `page` name; `None` means the content is on an unnamed page.
     /// A change of name forces a page break (CSS Page 3 §6.5), which the block layout performs.
     pub page_name: Option<u64>,
+    /// The page name the flow has used so far on the current page, before this box.
+    ///
+    /// The name sequence is global to the page, not local to a block: a wrapper whose own `page`
+    /// names the content inside it must not restart the sequence, or the content's name would
+    /// appear unchanged and the break between the two would be missed.
+    ///
+    /// The outer `Option` says whether the page already has content; the inner one is that
+    /// content's name (`None` is the unnamed page, which is different from having no name yet).
+    pub running_page_name: Option<Option<u64>>,
 }
 
 impl LayoutInput {
@@ -282,6 +291,7 @@ impl LayoutInput {
         fragmentainer: None,
         break_token: None,
         page_name: None,
+        running_page_name: None,
     };
 
     /// Swap the horizontal and vertical axes of every per-axis input.
@@ -306,6 +316,7 @@ impl LayoutInput {
             fragmentainer: self.fragmentainer,
             break_token: self.break_token,
             page_name: self.page_name,
+            running_page_name: self.running_page_name,
         }
     }
 }
@@ -625,6 +636,11 @@ pub struct LayoutOutput {
     /// The last page name used by content laid out in this fragment, if any. `None` means the
     /// fragment laid out no named content; a parent keeps its current name in that case.
     pub page_name: Option<u64>,
+    /// Whether the fragment laid out any content at all, named or not.
+    ///
+    /// An unnamed fragment and an empty one both have `page_name: None`; a parent needs to tell
+    /// them apart to know that its running page name has moved to the unnamed page.
+    pub has_page_content: bool,
 }
 
 impl LayoutOutput {
@@ -642,6 +658,7 @@ impl LayoutOutput {
         break_token: None,
         consumed_block_size: 0.0,
         page_name: None,
+        has_page_content: false,
     };
 
     /// A blank layout output
@@ -666,6 +683,7 @@ impl LayoutOutput {
             break_token: None,
             consumed_block_size: 0.0,
             page_name: None,
+            has_page_content: false,
         }
     }
 
@@ -695,6 +713,7 @@ impl LayoutOutput {
             break_token: self.break_token,
             consumed_block_size: self.consumed_block_size,
             page_name: self.page_name,
+            has_page_content: self.has_page_content,
         }
     }
 

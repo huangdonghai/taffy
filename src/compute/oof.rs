@@ -663,6 +663,7 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
         fragmentainer: None,
         break_token: None,
         page_name: None,
+        running_page_name: None,
     };
     before_layout(tree, &layout_input);
     let mut layout_output = tree.compute_child_layout(candidate.node, layout_input);

@@ -1999,6 +1999,7 @@ fn determine_hypothetical_cross_size(
                     fragmentainer: None,
                     break_token: None,
                     page_name: None,
+                    running_page_name: None,
                 },
             )
             .size
@@ -2082,6 +2083,7 @@ fn calculate_children_base_lines(
                     fragmentainer: None,
                     break_token: None,
                     page_name: None,
+                    running_page_name: None,
                 },
             );
 
@@ -2567,6 +2569,7 @@ fn calculate_flex_item(
             fragmentainer: None,
             break_token: None,
             page_name: None,
+            running_page_name: None,
         },
     );
     let LayoutOutput {

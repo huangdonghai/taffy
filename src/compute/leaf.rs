@@ -112,6 +112,7 @@ where
                 oof_positioning_area: None,
                 break_token: None,
                 page_name: None,
+                has_page_content: false,
                 consumed_block_size: 0.0,
             };
         };
@@ -189,6 +190,7 @@ where
         oof_positioning_area: None,
         break_token: None,
         page_name: None,
+        has_page_content: false,
         consumed_block_size: 0.0,
     }
 }
