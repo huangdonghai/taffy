@@ -1337,6 +1337,47 @@ fn perform_final_layout_on_in_flow_children(
                     // The margins of a float never collapse
                     Line::FALSE,
                 );
+
+                // A float that fits one fragmentainer but not the space left here moves to the
+                // next fragmentainer, and the content after it moves with it. A float taller
+                // than a whole fragmentainer is placed and overflows it.
+                if let Some(fragmentainer) = fragmentainer {
+                    let page_has_content = !fragmentainer.is_first
+                        || committed_y_offset > resolved_content_box_inset.top + 0.5;
+                    if page_has_content {
+                        let used = (committed_y_offset - resolved_content_box_inset.top).max(0.0);
+                        let remaining = fragmentainer.block_size - used;
+                        let measured_height = tree.measure_child_size(
+                            item.node_id,
+                            Size { width: item_known_width, height: None },
+                            parent_size,
+                            Size {
+                                width: item_available_width,
+                                height: AvailableSpace::MaxContent,
+                            },
+                            SizingMode::InherentSize,
+                            crate::AbsoluteAxis::Vertical,
+                            Line::FALSE,
+                        );
+                        let outer_height =
+                            measured_height + item_non_auto_margin.top + item_non_auto_margin.bottom;
+                        if outer_height > remaining + 0.5
+                            && outer_height <= fragmentainer.full_block_size + 0.5
+                        {
+                            outgoing_token = Some(BreakToken {
+                                kind: BreakTokenKind::Block,
+                                node: node_id,
+                                child_index: item_index as u32,
+                                line_index: 0,
+                                text_offset: 0,
+                                consumed_block_size: used,
+                                forced_break: BreakBetween::Auto,
+                            });
+                            break;
+                        }
+                    }
+                }
+
                 let mut item_layout = tree.perform_child_layout(
                     item.node_id,
                     Size { width: item_known_width, height: item_known_height },
