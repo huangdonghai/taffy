@@ -1818,6 +1818,7 @@ fn perform_final_layout_on_in_flow_children(
             let item_page_name = item_layout.page_name;
             let item_has_page_content = item_layout.has_page_content;
             let final_size = item_layout.size;
+            let item_block_size = final_size.height;
 
             // An inline root that places no line and asks to continue from line 0 is asking to
             // move whole: `widows`/`orphans` could not be satisfied with the room left, so the
@@ -2192,14 +2193,17 @@ fn perform_final_layout_on_in_flow_children(
             // its own `page` value (or keeps the inherited one).
             if !item_is_float && !item.position.is_out_of_flow() {
                 if item.names_page {
-                    let used = item.page_name.or(inherited_page);
-                    current_page = used;
+                    // The name still runs through a zero-height box, but such a box does not
+                    // make the page "used" for the next name change: the break after the
+                    // preceding content is what starts the page it sits on
+                    // (`page-name-zero-height-001`).
+                    current_page = item.page_name.or(inherited_page);
                     saw_content = true;
-                    has_page_content = true;
+                    has_page_content |= item_block_size > 0.5;
                 } else if item_has_page_content {
                     current_page = item_page_name;
                     saw_content = true;
-                    has_page_content = true;
+                    has_page_content |= item_block_size > 0.5;
                 }
             }
 
