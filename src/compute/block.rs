@@ -1822,6 +1822,38 @@ fn perform_final_layout_on_in_flow_children(
             let item_page_name = item_layout.page_name;
             let final_size = item_layout.size;
 
+            // An inline root that places no line and asks to continue from line 0 is asking to
+            // move whole: `widows`/`orphans` could not be satisfied with the room left, so the
+            // box belongs on the next page rather than in an empty fragment here.
+            let move_whole = item_break_token.is_some_and(|token| {
+                token.kind == BreakTokenKind::Inline
+                    && token.line_index == 0
+                    && token.consumed_block_size <= 0.5
+            });
+            if move_whole && fragment_limit.is_some() {
+                let page_has_content = match fragmentainer {
+                    Some(fragmentainer) => {
+                        !fragmentainer.is_first
+                            || committed_y_offset > resolved_content_box_inset.top + 0.5
+                    }
+                    None => false,
+                };
+                if page_has_content {
+                    outgoing_token = Some(BreakToken {
+                        kind: BreakTokenKind::Block,
+                        node: node_id,
+                        child_index: item_index as u32,
+                        line_index: 0,
+                        text_offset: 0,
+                        consumed_block_size: committed_y_offset
+                            - resolved_content_box_inset.top,
+                        forced_break: BreakBetween::Auto,
+                        page_name: current_page,
+                    });
+                    break;
+                }
+            }
+
             let top_margin_set = item_layout.top_margin.collapse_with_margin(item_margin.top.unwrap_or(0.0));
             let bottom_margin_set = item_layout.bottom_margin.collapse_with_margin(item_margin.bottom.unwrap_or(0.0));
 
