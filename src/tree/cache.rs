@@ -105,6 +105,7 @@ fn fragmentation_cache_key(input: &LayoutInput) -> u64 {
                 kind,
                 block_offset,
                 block_size,
+                full_block_size,
                 is_first,
                 is_last,
             } = fragmentainer;
@@ -118,6 +119,7 @@ fn fragmentation_cache_key(input: &LayoutInput) -> u64 {
             hash = fnv_u64(hash, u64::from(index));
             hash = fnv_u64(hash, u64::from(block_offset.to_bits()));
             hash = fnv_u64(hash, u64::from(block_size.to_bits()));
+            hash = fnv_u64(hash, u64::from(full_block_size.to_bits()));
             hash = fnv_u64(hash, u64::from(is_first));
             hash = fnv_u64(hash, u64::from(is_last));
         }
@@ -132,6 +134,7 @@ fn fragmentation_cache_key(input: &LayoutInput) -> u64 {
                 line_index,
                 text_offset,
                 consumed_block_size,
+                forced_break,
             } = token;
             let kind = match kind {
                 crate::tree::BreakTokenKind::Block => 1u64,
@@ -148,6 +151,21 @@ fn fragmentation_cache_key(input: &LayoutInput) -> u64 {
             hash = fnv_u64(hash, u64::from(line_index));
             hash = fnv_u64(hash, u64::from(text_offset));
             hash = fnv_u64(hash, u64::from(consumed_block_size.to_bits()));
+            hash = fnv_u64(
+                hash,
+                match forced_break {
+                    crate::BreakBetween::Auto => 0,
+                    crate::BreakBetween::Always => 1,
+                    crate::BreakBetween::Page => 2,
+                    crate::BreakBetween::Left => 3,
+                    crate::BreakBetween::Right => 4,
+                    crate::BreakBetween::Column => 5,
+                    crate::BreakBetween::Region => 6,
+                    crate::BreakBetween::Avoid => 7,
+                    crate::BreakBetween::AvoidColumn => 8,
+                    crate::BreakBetween::AvoidRegion => 9,
+                },
+            );
         }
     }
     hash

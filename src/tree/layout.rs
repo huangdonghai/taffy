@@ -145,8 +145,13 @@ pub struct Fragmentainer {
     pub kind: FragmentainerKind,
     /// The flow coordinate this fragmentainer begins at.
     pub block_offset: f32,
-    /// The block space this fragmentainer offers, in CSS pixels.
+    /// The block space this fragmentainer offers, in CSS pixels. A nested layout may receive
+    /// less than the whole fragmentainer here; [`Self::full_block_size`] is the whole depth.
     pub block_size: f32,
+    /// The depth of one whole fragmentainer in this sequence. `block_size` is what remains of it
+    /// at the point the receiving box starts; a `break-inside: avoid` box is carried when it
+    /// fits `full_block_size` but not `block_size`.
+    pub full_block_size: f32,
     /// Whether this is the first fragmentainer of its sequence.
     pub is_first: bool,
     /// Whether the driver has established that no content follows this fragmentainer.
@@ -194,6 +199,10 @@ pub struct BreakToken {
     pub text_offset: u32,
     /// Block-axis space the previous fragment consumed.
     pub consumed_block_size: f32,
+    /// The `break-before`/`break-after` value that placed this token, when a forced break did.
+    /// A page sequence reads `Left`/`Right` to insert the blank page that puts the resumed
+    /// content on the requested side of the spread.
+    pub forced_break: crate::BreakBetween,
 }
 
 /// A struct containing the inputs constraints/hints for laying out a node, which are passed in by the parent

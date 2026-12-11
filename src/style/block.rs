@@ -69,6 +69,65 @@ pub trait BlockItemStyle: CoreStyle {
     fn clear(&self) -> super::Clear {
         super::Clear::None
     }
+
+    /// The item's `break-before` value.
+    #[inline(always)]
+    fn break_before(&self) -> BreakBetween {
+        BreakBetween::Auto
+    }
+
+    /// The item's `break-after` value.
+    #[inline(always)]
+    fn break_after(&self) -> BreakBetween {
+        BreakBetween::Auto
+    }
+
+    /// Whether `break-inside` forbids splitting this item across fragmentainers.
+    #[inline(always)]
+    fn avoid_break_inside(&self) -> bool {
+        false
+    }
+}
+
+/// A `break-before`/`break-after` value, mirroring CSS Fragmentation 3.
+///
+/// Taffy only needs the distinction between no break, a forced break (and which side of a page
+/// spread it asks for), and an avoided break; the style wrapper maps the computed value onto it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum BreakBetween {
+    /// No break.
+    #[default]
+    Auto,
+    /// A forced break.
+    Always,
+    /// A forced page break.
+    Page,
+    /// A forced break to the next left page.
+    Left,
+    /// A forced break to the next right page.
+    Right,
+    /// A forced column break.
+    Column,
+    /// A forced region break.
+    Region,
+    /// Avoid a break here.
+    Avoid,
+    /// Avoid a column break here.
+    AvoidColumn,
+    /// Avoid a region break here.
+    AvoidRegion,
+}
+
+impl BreakBetween {
+    /// Whether this value demands a break regardless of the available space.
+    #[inline]
+    pub fn is_forced(self) -> bool {
+        matches!(
+            self,
+            Self::Always | Self::Page | Self::Left | Self::Right | Self::Column | Self::Region
+        )
+    }
 }
 
 /// Used by block layout to implement the legacy behaviour of `<center>` and `<div align="left | right | center">`

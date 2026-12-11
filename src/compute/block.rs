@@ -19,8 +19,8 @@ use crate::util::sys::Vec;
 use crate::util::MaybeMath;
 use crate::util::{MaybeResolve, ResolveOrZero};
 use crate::{
-    BlockContainerStyle, BlockItemStyle, BoxGenerationMode, BoxSizing, Contain, Dimension, Direction,
-    LayoutBlockContainer, RequestedAxis, TextAlign,
+    BlockContainerStyle, BlockItemStyle, BoxGenerationMode, BoxSizing, BreakBetween, Contain, Dimension,
+    Direction, LayoutBlockContainer, RequestedAxis, TextAlign,
 };
 
 #[cfg(feature = "float_layout")]
@@ -367,6 +367,13 @@ struct BlockItem {
 
     /// Whether the child is a non-independent block or inline node
     is_in_same_bfc: bool,
+
+    /// The item's `break-before` value.
+    break_before: BreakBetween,
+    /// The item's `break-after` value.
+    break_after: BreakBetween,
+    /// `break-inside` forbids splitting this item across fragmentainers.
+    avoid_break_inside: bool,
 
     #[cfg(feature = "float_layout")]
     /// The `float` style of the node
@@ -999,6 +1006,9 @@ fn generate_item_list(
                 is_table,
                 is_compressible_replaced,
                 is_in_same_bfc,
+                break_before: child_style.break_before(),
+                break_after: child_style.break_after(),
+                avoid_break_inside: child_style.avoid_break_inside(),
                 #[cfg(feature = "float_layout")]
                 float,
                 #[cfg(feature = "float_layout")]
@@ -1239,6 +1249,7 @@ fn perform_final_layout_on_in_flow_children(
         }
     }
     let mut outgoing_token: Option<BreakToken> = None;
+    let last_in_flow_index = items.iter().rposition(|item| !item.position.is_out_of_flow());
 
     #[cfg(feature = "float_layout")]
     let mut has_active_floats = block_ctx.has_active_floats(committed_y_offset);
@@ -1248,6 +1259,40 @@ fn perform_final_layout_on_in_flow_children(
     for (item_index, item) in items.iter_mut().enumerate() {
         if item_index < resume_index {
             continue;
+        }
+
+        // The token is passed down only to the child it belongs to; the siblings after it start
+        // fresh on this page.
+        let this_child_token = if item_index == resume_index {
+            child_token
+        } else {
+            None
+        };
+
+        // A forced break in front of a child starts the next fragmentainer there. At the start
+        // of a fragmentainer the break has already been honoured, so it is dropped rather than
+        // producing an empty page.
+        #[cfg(feature = "float_layout")]
+        let item_is_float = item.float.float_direction().is_some();
+        #[cfg(not(feature = "float_layout"))]
+        let item_is_float = false;
+        if fragment_limit.is_some()
+            && !item.position.is_out_of_flow()
+            && !item_is_float
+            && item.break_before.is_forced()
+            && (!fragmentainer.is_some_and(|fragmentainer| fragmentainer.is_first)
+                || committed_y_offset > resolved_content_box_inset.top + 0.5)
+        {
+            outgoing_token = Some(BreakToken {
+                kind: BreakTokenKind::Block,
+                node: node_id,
+                child_index: item_index as u32,
+                line_index: 0,
+                text_offset: 0,
+                consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
+                forced_break: item.break_before,
+            });
+            break;
         }
         if item.position.is_out_of_flow() {
             let x = match direction {
@@ -1539,13 +1584,60 @@ fn perform_final_layout_on_in_flow_children(
             //
 
             // The child continues in the space this fragmentainer has left. Its own coordinates
-            // start at its border box, so only the remaining depth is passed down.
+            // start at its border box, so only the remaining depth is passed down. It begins at
+            // the fragmentainer's start only when this block does and nothing precedes it here.
             let used_block_size = (committed_y_offset - resolved_content_box_inset.top).max(0.0);
             let child_fragmentainer = fragmentainer.map(|mut fragmentainer| {
                 fragmentainer.block_size = (fragmentainer.block_size - used_block_size).max(0.0);
-                fragmentainer.is_first = false;
+                fragmentainer.is_first = fragmentainer.is_first && used_block_size <= 0.5;
                 fragmentainer
             });
+
+            // `break-inside: avoid`: a box that cannot be split moves to the next fragmentainer
+            // when it fits one whole fragmentainer but not the space left here. A box taller
+            // than a fragmentainer has nowhere later to go and is laid out (and split) anyway.
+            // A continuation is not measured again: its earlier content is already on a page.
+            if let Some(fragmentainer) = fragmentainer {
+                if item.avoid_break_inside
+                    && !item.is_table
+                    && !item_is_float
+                    && !item.position.is_out_of_flow()
+                    && this_child_token.is_none()
+                {
+                    let full_height = tree.measure_child_size(
+                        item.node_id,
+                        known_dimensions,
+                        parent_size,
+                        Size {
+                            width: AvailableSpace::Definite(stretch_width),
+                            height: AvailableSpace::MaxContent,
+                        },
+                        SizingMode::InherentSize,
+                        crate::AbsoluteAxis::Vertical,
+                        if item.is_in_same_bfc { Line::TRUE } else { Line::FALSE },
+                    );
+                    let outer_height = full_height
+                        + item_margin.top.unwrap_or(0.0)
+                        + item_margin.bottom.unwrap_or(0.0);
+                    let remaining = fragmentainer.block_size - used_block_size;
+                    let page_has_content = !fragmentainer.is_first || used_block_size > 0.5;
+                    if page_has_content
+                        && outer_height > remaining + 0.5
+                        && outer_height <= fragmentainer.full_block_size + 0.5
+                    {
+                        outgoing_token = Some(BreakToken {
+                            kind: BreakTokenKind::Block,
+                            node: node_id,
+                            child_index: item_index as u32,
+                            line_index: 0,
+                            text_offset: 0,
+                            consumed_block_size: used_block_size,
+                            forced_break: BreakBetween::Auto,
+                        });
+                        break;
+                    }
+                }
+            }
 
             let inputs = LayoutInput {
                 run_mode,
@@ -1557,7 +1649,7 @@ fn perform_final_layout_on_in_flow_children(
                 available_space: available_space.map_width(|_| AvailableSpace::Definite(stretch_width)),
                 vertical_margins_are_collapsible: if item.is_in_same_bfc { Line::TRUE } else { Line::FALSE },
                 fragmentainer: child_fragmentainer,
-                break_token: if item_index == resume_index { child_token } else { None },
+                break_token: this_child_token,
             };
 
             #[cfg(feature = "float_layout")]
@@ -1759,6 +1851,7 @@ fn perform_final_layout_on_in_flow_children(
                                 line_index: 0,
                                 text_offset: 0,
                                 consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
+                                forced_break: BreakBetween::Auto,
                             });
                             break;
                         }
@@ -1945,6 +2038,24 @@ fn perform_final_layout_on_in_flow_children(
             // the child's fragment does, and the child's token is the resume point.
             if let Some(token) = item_break_token {
                 outgoing_token = Some(token);
+                break;
+            }
+
+            // A forced break after a child ends the fragmentainer here, provided there is
+            // content after it; a trailing forced break asks for no page of its own.
+            if fragment_limit.is_some()
+                && item.break_after.is_forced()
+                && last_in_flow_index.is_some_and(|last| item_index < last)
+            {
+                outgoing_token = Some(BreakToken {
+                    kind: BreakTokenKind::Block,
+                    node: node_id,
+                    child_index: (item_index + 1) as u32,
+                    line_index: 0,
+                    text_offset: 0,
+                    consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
+                    forced_break: item.break_after,
+                });
                 break;
             }
         }
