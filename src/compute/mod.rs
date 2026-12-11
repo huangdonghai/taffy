@@ -131,7 +131,7 @@ pub fn compute_root_layout(
         );
         (layout, surfaced)
     } else {
-        let (layout, candidates, _, _) =
+        let (layout, candidates, _, _, _) =
             compute_in_flow_root_layout(tree, root, available_space, &mut root_is_cached, None, None);
         (layout, candidates)
     };
@@ -213,7 +213,7 @@ fn compute_in_flow_root_layout(
     root_is_cached: &mut bool,
     fragmentainer: Option<Fragmentainer>,
     break_token: Option<BreakToken>,
-) -> (Layout, OofCandidates, Option<BreakToken>, f32) {
+) -> (Layout, OofCandidates, Option<BreakToken>, f32, Option<u64>) {
     let mut known_dimensions = Size::NONE;
 
     // The available space passed to the root excludes the root's margins
@@ -295,6 +295,7 @@ fn compute_in_flow_root_layout(
     let mut output = tree.compute_child_layout(root, inputs);
     let outgoing_token = output.break_token;
     let consumed_block_size = output.consumed_block_size;
+    let page_name = output.page_name;
     let style = tree.get_core_container_style(root);
     let padding =
         style.padding().resolve_or_zero(available_space.width.into_option(), |val, basis| tree.calc(val, basis));
@@ -348,7 +349,13 @@ fn compute_in_flow_root_layout(
     };
     tree.set_unrounded_layout(root, &layout);
 
-    (layout, output.oof_candidates.take(), outgoing_token, consumed_block_size)
+    (
+        layout,
+        output.oof_candidates.take(),
+        outgoing_token,
+        consumed_block_size,
+        page_name,
+    )
 }
 
 /// Lay out the root's in-flow content into one fragmentainer.
@@ -363,19 +370,20 @@ pub fn compute_root_layout_fragmented(
     available_space: Size<AvailableSpace>,
     fragmentainer: Fragmentainer,
     break_token: Option<BreakToken>,
-) -> (Layout, Option<BreakToken>, f32) {
+) -> (Layout, Option<BreakToken>, f32, Option<u64>) {
     let mut root_is_cached = false;
-    let (layout, candidates, break_token, consumed_block_size) = compute_in_flow_root_layout(
-        tree,
-        root,
-        available_space,
-        &mut root_is_cached,
-        Some(fragmentainer),
-        break_token,
-    );
+    let (layout, candidates, break_token, consumed_block_size, page_name) =
+        compute_in_flow_root_layout(
+            tree,
+            root,
+            available_space,
+            &mut root_is_cached,
+            Some(fragmentainer),
+            break_token,
+        );
     // Fixed boxes repeat on every page; absolute boxes are laid out against this page's ICB.
     finish_root_layout(tree, root, &layout, candidates, available_space, root_is_cached);
-    (layout, break_token, consumed_block_size)
+    (layout, break_token, consumed_block_size, page_name)
 }
 
 /// Attempts to find a cached layout for the specified node and layout inputs.
