@@ -9,7 +9,10 @@ use crate::tree::{
     AxisStaticPosition, LayoutPartialTree, LayoutPartialTreeExt, NodeId, OofCandidate, OofCandidates,
     OofPositioningArea,
 };
-use crate::tree::{Baselines, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput, RunMode, SizingMode};
+use crate::tree::{
+    Baselines, BreakToken, BreakTokenKind, CollapsibleMarginSet, Fragmentainer, Layout, LayoutInput, LayoutOutput,
+    RunMode, SizingMode,
+};
 use crate::util::debug::debug_log;
 use crate::util::sys::f32_max;
 use crate::util::sys::Vec;
@@ -542,7 +545,14 @@ fn compute_inner(
     #[allow(unused_mut)] mut block_ctx: &mut BlockContext<'_>,
 ) -> LayoutOutput {
     let LayoutInput {
-        known_dimensions, parent_size, available_space, run_mode, vertical_margins_are_collapsible, ..
+        known_dimensions,
+        parent_size,
+        available_space,
+        run_mode,
+        vertical_margins_are_collapsible,
+        fragmentainer,
+        break_token,
+        ..
     } = inputs;
 
     let style = tree.get_block_container_style(node_id);
@@ -698,6 +708,7 @@ fn compute_inner(
         first_child_top_margin_set,
         last_child_bottom_margin_set,
         mut first_baseline,
+        break_token,
     ) = perform_final_layout_on_in_flow_children(
         tree,
         run_mode,
@@ -715,6 +726,9 @@ fn compute_inner(
         #[cfg(feature = "content_size")]
         is_scroll_container,
         block_ctx,
+        node_id,
+        fragmentainer,
+        break_token,
     );
 
     // Root BFCs contain floats
@@ -832,6 +846,8 @@ fn compute_inner(
         margins_can_collapse_through: can_be_collapsed_through,
         oof_candidates: OofCandidates::NONE,
         oof_positioning_area: None,
+        break_token,
+        consumed_block_size: if fragmentainer.is_some() { intrinsic_outer_height } else { 0.0 },
     };
 
     // Short-circuit if computing size.
@@ -1158,7 +1174,10 @@ fn perform_final_layout_on_in_flow_children(
     children_margins_adjoin_own_edges: Line<bool>,
     #[cfg(feature = "content_size")] is_scroll_container: bool,
     block_ctx: &mut BlockContext<'_>,
-) -> (Rect<f32>, f32, CollapsibleMarginSet, CollapsibleMarginSet, Option<f32>) {
+    node_id: NodeId,
+    fragmentainer: Option<Fragmentainer>,
+    incoming_token: Option<BreakToken>,
+) -> (Rect<f32>, f32, CollapsibleMarginSet, CollapsibleMarginSet, Option<f32>, Option<BreakToken>) {
     // Resolve container_inner_width for sizing child nodes using initial content_box_inset
     let container_inner_width = (container_outer_width - resolved_content_box_inset.horizontal_axis_sum()).max(0.0);
     let container_percentage_resolution_height =
@@ -1202,12 +1221,34 @@ fn perform_final_layout_on_in_flow_children(
     // margin does not collapse with the bottom margin of the parent block.
     let mut active_margin_set_has_clearance = false;
 
+    // Where this fragmentainers's content stops, in the container's local block coordinates.
+    let fragment_limit = fragmentainer.map(|fragmentainer| fragmentainer.block_size);
+    // A token owned by this block says which child starts the new fragmentainer; a token owned
+    // by a descendant says which child continues, and is passed down the tree. Children before
+    // that point were placed in an earlier fragmentainer and must not be laid out again.
+    let mut resume_index = 0usize;
+    let mut child_token = None;
+    if let Some(token) = incoming_token {
+        if token.node == node_id {
+            resume_index = token.child_index as usize;
+        } else if let Some(index) = items.iter().position(|item| {
+            !item.position.is_out_of_flow() && tree.is_ancestor(item.node_id, token.node)
+        }) {
+            resume_index = index;
+            child_token = Some(token);
+        }
+    }
+    let mut outgoing_token: Option<BreakToken> = None;
+
     #[cfg(feature = "float_layout")]
     let mut has_active_floats = block_ctx.has_active_floats(committed_y_offset);
     #[cfg(not(feature = "float_layout"))]
     let has_active_floats = false;
 
-    for item in items.iter_mut() {
+    for (item_index, item) in items.iter_mut().enumerate() {
+        if item_index < resume_index {
+            continue;
+        }
         if item.position.is_out_of_flow() {
             let x = match direction {
                 Direction::Ltr => resolved_content_box_inset.left,
@@ -1497,6 +1538,15 @@ fn perform_final_layout_on_in_flow_children(
 
             //
 
+            // The child continues in the space this fragmentainer has left. Its own coordinates
+            // start at its border box, so only the remaining depth is passed down.
+            let used_block_size = (committed_y_offset - resolved_content_box_inset.top).max(0.0);
+            let child_fragmentainer = fragmentainer.map(|mut fragmentainer| {
+                fragmentainer.block_size = (fragmentainer.block_size - used_block_size).max(0.0);
+                fragmentainer.is_first = false;
+                fragmentainer
+            });
+
             let inputs = LayoutInput {
                 run_mode,
                 sizing_mode: SizingMode::InherentSize,
@@ -1506,6 +1556,8 @@ fn perform_final_layout_on_in_flow_children(
                 parent_size,
                 available_space: available_space.map_width(|_| AvailableSpace::Definite(stretch_width)),
                 vertical_margins_are_collapsible: if item.is_in_same_bfc { Line::TRUE } else { Line::FALSE },
+                fragmentainer: child_fragmentainer,
+                break_token: if item_index == resume_index { child_token } else { None },
             };
 
             #[cfg(feature = "float_layout")]
@@ -1552,6 +1604,7 @@ fn perform_final_layout_on_in_flow_children(
                 tree.compute_child_layout(item.node_id, inputs)
             };
             item.oof_candidates = item_layout.oof_candidates.take();
+            let item_break_token = item_layout.break_token;
             let final_size = item_layout.size;
 
             let top_margin_set = item_layout.top_margin.collapse_with_margin(item_margin.top.unwrap_or(0.0));
@@ -1688,6 +1741,30 @@ fn perform_final_layout_on_in_flow_children(
                     y: float_avoiding_position.y + inset_offset.y,
                 }
             };
+
+            // A child that does not fit stops this fragmentainer before it. Its size had to be
+            // computed to know that, so its layout is already in the tree; the next fragmentainer
+            // overwrites it when it lays the child out again. A child that does not fit even an
+            // empty fragmentainer overflows this one instead, and the flow goes on after it.
+            if item_break_token.is_none() {
+                if let Some(limit) = fragment_limit {
+                    let outer_bottom = location.y + final_size.height + resolved_margin.bottom;
+                    if outer_bottom > limit + 0.5 {
+                        let page_has_content = committed_y_offset > resolved_content_box_inset.top + 0.5;
+                        if page_has_content {
+                            outgoing_token = Some(BreakToken {
+                                kind: BreakTokenKind::Block,
+                                node: node_id,
+                                child_index: item_index as u32,
+                                line_index: 0,
+                                text_offset: 0,
+                                consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
+                            });
+                            break;
+                        }
+                    }
+                }
+            }
 
             // Floats within the child are positioned relative to the child's border-top, so the
             // child's (margin-collapsed) position, rather than its relative offset, is added.
@@ -1863,6 +1940,13 @@ fn perform_final_layout_on_in_flow_children(
                 #[cfg(feature = "float_layout")]
                 block_ctx.commit_strut();
             }
+
+            // The child's content continues in the next fragmentainer: this fragment ends where
+            // the child's fragment does, and the child's token is the resume point.
+            if let Some(token) = item_break_token {
+                outgoing_token = Some(token);
+                break;
+            }
         }
     }
 
@@ -1880,5 +1964,12 @@ fn perform_final_layout_on_in_flow_children(
 
     committed_y_offset += resolved_content_box_inset.bottom + bottom_y_margin_offset;
     let content_height = f32_max(0.0, committed_y_offset);
-    (inflow_overflow_rect, content_height, first_child_top_margin_set, last_child_bottom_margin_set, first_baseline)
+    (
+        inflow_overflow_rect,
+        content_height,
+        first_child_top_margin_set,
+        last_child_bottom_margin_set,
+        first_baseline,
+        outgoing_token,
+    )
 }

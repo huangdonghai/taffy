@@ -110,6 +110,8 @@ where
                 margins_can_collapse_through: false,
                 oof_candidates: crate::tree::OofCandidates::NONE,
                 oof_positioning_area: None,
+                break_token: None,
+                consumed_block_size: 0.0,
             };
         };
     }
@@ -184,5 +186,7 @@ where
             && measured_size.height == 0.0,
         oof_candidates: crate::tree::OofCandidates::NONE,
         oof_positioning_area: None,
+        break_token: None,
+        consumed_block_size: 0.0,
     }
 }

@@ -10,6 +10,7 @@ use slotmap::{DefaultKey, Key, KeyData};
 /// Internally it is a wrapper around a u64 and a `NodeId` can be converted to and from
 /// and u64 if needed.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct NodeId(u64);
 impl NodeId {
     /// Create a new NodeId from a u64 value

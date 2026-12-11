@@ -660,6 +660,8 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
         axis: RequestedAxis::Both,
         run_mode: RunMode::PerformLayout,
         vertical_margins_are_collapsible: Line::FALSE,
+        fragmentainer: None,
+        break_token: None,
     };
     before_layout(tree, &layout_input);
     let mut layout_output = tree.compute_child_layout(candidate.node, layout_input);

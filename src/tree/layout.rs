@@ -119,6 +119,83 @@ impl TryFrom<RequestedAxis> for AbsoluteAxis {
     }
 }
 
+/// The kind of fragmentainer a layout pass is filling.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub enum FragmentainerKind {
+    /// One printed page.
+    Page,
+    /// One column of a multi-column container.
+    Column,
+    /// A named region. Reserved; no layout algorithm produces one yet.
+    Region,
+}
+
+/// One fragmentainer: where it begins in the flow and how deep it is.
+///
+/// A layout algorithm that receives this in [`LayoutInput::fragmentainer`] may stop before the
+/// flow ends and return a [`BreakToken`] describing where the next fragmentainer resumes. With
+/// `None`, the pass behaves exactly as an unfragmented layout.
+#[derive(Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct Fragmentainer {
+    /// Index of this fragmentainer in its sequence, counted from zero.
+    pub index: u32,
+    /// What kind of fragmentainer this is.
+    pub kind: FragmentainerKind,
+    /// The flow coordinate this fragmentainer begins at.
+    pub block_offset: f32,
+    /// The block space this fragmentainer offers, in CSS pixels.
+    pub block_size: f32,
+    /// Whether this is the first fragmentainer of its sequence.
+    pub is_first: bool,
+    /// Whether the driver has established that no content follows this fragmentainer.
+    pub is_last: bool,
+}
+
+/// Which layout algorithm produced a [`BreakToken`].
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub enum BreakTokenKind {
+    /// A block formatting context.
+    Block,
+    /// An inline formatting context.
+    Inline,
+    /// A table.
+    Table,
+    /// A flex container.
+    Flex,
+    /// A multi-column container.
+    Column,
+    /// An out-of-flow box laid out next to a fragmented flow.
+    OutOfFlow,
+}
+
+/// A position in a fragmented flow where the next fragmentainer resumes layout.
+///
+/// The token belongs to the algorithm that produced it. A parent stores its child's token and
+/// hands it back to that child when the next fragmentainer is laid out; `node` names the deepest
+/// box the token applies to so that an ancestor can route it down the tree.
+///
+/// The fields are deliberately plain data: a token is copied into [`LayoutInput`] and
+/// [`LayoutOutput`] and hashed into the layout cache, so it must not own heap storage.
+#[derive(Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct BreakToken {
+    /// Which algorithm produced the token.
+    pub kind: BreakTokenKind,
+    /// The box the token resumes inside.
+    pub node: NodeId,
+    /// Index of the child to resume at, for block, flex and table layouts.
+    pub child_index: u32,
+    /// Index of the line to resume at, for an inline formatting context.
+    pub line_index: u32,
+    /// Byte offset to resume shaping at when the next fragment has a different inline size.
+    pub text_offset: u32,
+    /// Block-axis space the previous fragment consumed.
+    pub consumed_block_size: f32,
+}
+
 /// A struct containing the inputs constraints/hints for laying out a node, which are passed in by the parent
 #[derive(Debug, Copy, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
@@ -161,6 +238,14 @@ pub struct LayoutInput {
     pub available_space: Size<AvailableSpace>,
     /// Specific to CSS Block layout. Used for correctly computing margin collapsing. You probably want to set this to `Line::FALSE`.
     pub vertical_margins_are_collapsible: Line<bool>,
+    /// The fragmentainer this pass is filling, when the flow is fragmented. `None` means an
+    /// ordinary, unfragmented layout pass and every algorithm must behave as it did before
+    /// fragmentation existed.
+    pub fragmentainer: Option<Fragmentainer>,
+    /// Where this fragment resumes, when the box started in an earlier fragmentainer. The token
+    /// belongs to the same layout algorithm that produced it; an ancestor passes it down to the
+    /// child whose `NodeId` it names.
+    pub break_token: Option<BreakToken>,
 }
 
 impl LayoutInput {
@@ -176,6 +261,8 @@ impl LayoutInput {
         sizing_mode: SizingMode::InherentSize,
         axis: RequestedAxis::Both,
         vertical_margins_are_collapsible: Line::FALSE,
+        fragmentainer: None,
+        break_token: None,
     };
 
     /// Swap the horizontal and vertical axes of every per-axis input.
@@ -194,6 +281,11 @@ impl LayoutInput {
             parent_size: self.parent_size.transpose(),
             available_space: self.available_space.transpose(),
             vertical_margins_are_collapsible: Line::FALSE,
+            // A fragmentainer and a break token are already expressed along the flow's block
+            // axis, which transposing preserves: the caller sets them in the writing mode the
+            // pass fragments in, and the next pass receives them unchanged.
+            fragmentainer: self.fragmentainer,
+            break_token: self.break_token,
         }
     }
 }
@@ -504,6 +596,12 @@ pub struct LayoutOutput {
     /// algorithms for `RunMode::PerformLayout` runs; `None` for leaves and size-only runs
     /// (in which case the out-of-flow positioning pass is a no-op).
     pub oof_positioning_area: Option<OofPositioningArea>,
+    /// Where the next fragmentainer resumes this box, when the fragmentainer ran out before the
+    /// box's content did. `None` means the box's content ended in this fragment.
+    pub break_token: Option<BreakToken>,
+    /// How much block-axis space the fragment in this receiving fragmentainer consumed, when
+    /// fragmented (zero for an unfragmented layout).
+    pub consumed_block_size: f32,
 }
 
 impl LayoutOutput {
@@ -518,6 +616,8 @@ impl LayoutOutput {
         margins_can_collapse_through: false,
         oof_candidates: OofCandidates::NONE,
         oof_positioning_area: None,
+        break_token: None,
+        consumed_block_size: 0.0,
     };
 
     /// A blank layout output
@@ -539,6 +639,8 @@ impl LayoutOutput {
             margins_can_collapse_through: false,
             oof_candidates: OofCandidates::NONE,
             oof_positioning_area: None,
+            break_token: None,
+            consumed_block_size: 0.0,
         }
     }
 
@@ -564,6 +666,9 @@ impl LayoutOutput {
             oof_positioning_area: self
                 .oof_positioning_area
                 .map(|area| OofPositioningArea { size: area.size.transpose(), offset: area.offset.transpose() }),
+            // Both are already expressed along the flow's block axis; see `LayoutInput::transpose`.
+            break_token: self.break_token,
+            consumed_block_size: self.consumed_block_size,
         }
     }
 

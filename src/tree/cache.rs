@@ -4,7 +4,9 @@
 
 use crate::geometry::Size;
 use crate::style::AvailableSpace;
-use crate::tree::{CollapsibleMarginSet, LayoutInput, LayoutOutput, RunMode, SizingMode};
+use crate::tree::{
+    BreakToken, CollapsibleMarginSet, Fragmentainer, FragmentainerKind, LayoutInput, LayoutOutput, RunMode, SizingMode,
+};
 use crate::RequestedAxis;
 
 /// The number of cache entries for each node in the tree
@@ -81,6 +83,76 @@ fn size_mixed_cache_key(kd: Size<Option<f32>>, avs: Size<AvailableSpace>) -> u64
     (mixed_cache_key(kd.width, avs.width) as u64) << 32 | mixed_cache_key(kd.height, avs.height) as u64
 }
 
+/// FNV-1a over one `u64` word.
+#[inline(always)]
+fn fnv_u64(mut hash: u64, value: u64) -> u64 {
+    hash ^= value;
+    hash.wrapping_mul(0x0000_0100_0000_01b3)
+}
+
+/// Encode the fragmentation context of a layout input.
+///
+/// A node laid out inside one fragmentainer is not interchangeable with the same node laid out
+/// inside another: its content may stop at a different break point. The fragmentainer and the
+/// break token are therefore part of the cache key, exactly like the known dimensions.
+fn fragmentation_cache_key(input: &LayoutInput) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    match input.fragmentainer {
+        None => hash = fnv_u64(hash, 0),
+        Some(fragmentainer) => {
+            let Fragmentainer {
+                index,
+                kind,
+                block_offset,
+                block_size,
+                is_first,
+                is_last,
+            } = fragmentainer;
+            let kind = match kind {
+                FragmentainerKind::Page => 1u64,
+                FragmentainerKind::Column => 2u64,
+                FragmentainerKind::Region => 3u64,
+            };
+            hash = fnv_u64(hash, 1);
+            hash = fnv_u64(hash, kind);
+            hash = fnv_u64(hash, u64::from(index));
+            hash = fnv_u64(hash, u64::from(block_offset.to_bits()));
+            hash = fnv_u64(hash, u64::from(block_size.to_bits()));
+            hash = fnv_u64(hash, u64::from(is_first));
+            hash = fnv_u64(hash, u64::from(is_last));
+        }
+    }
+    match input.break_token {
+        None => hash = fnv_u64(hash, 0),
+        Some(token) => {
+            let BreakToken {
+                kind,
+                node,
+                child_index,
+                line_index,
+                text_offset,
+                consumed_block_size,
+            } = token;
+            let kind = match kind {
+                crate::tree::BreakTokenKind::Block => 1u64,
+                crate::tree::BreakTokenKind::Inline => 2u64,
+                crate::tree::BreakTokenKind::Table => 3u64,
+                crate::tree::BreakTokenKind::Flex => 4u64,
+                crate::tree::BreakTokenKind::Column => 5u64,
+                crate::tree::BreakTokenKind::OutOfFlow => 6u64,
+            };
+            hash = fnv_u64(hash, 1);
+            hash = fnv_u64(hash, kind);
+            hash = fnv_u64(hash, u64::from(node));
+            hash = fnv_u64(hash, u64::from(child_index));
+            hash = fnv_u64(hash, u64::from(line_index));
+            hash = fnv_u64(hash, u64::from(text_offset));
+            hash = fnv_u64(hash, u64::from(consumed_block_size.to_bits()));
+        }
+    }
+    hash
+}
+
 /// Space-optimised cache key that packs bits into as small a size as possible
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
@@ -92,6 +164,9 @@ struct CacheKey {
     /// Whether each known dimension is definite. Normalized such that an axis
     /// without a known dimension is always `true`.
     known_dimensions_are_definite: Size<bool>,
+    /// The fragmentainer and break token this entry was computed in (see
+    /// [`fragmentation_cache_key`]).
+    fragmentation: u64,
 }
 
 impl CacheKey {
@@ -137,6 +212,7 @@ impl From<&LayoutInput> for CacheKey {
             known_dimensions_are_definite: input
                 .known_dimensions_are_definite
                 .zip_map(input.known_dimensions, |is_definite, kd| is_definite || kd.is_none()),
+            fragmentation: fragmentation_cache_key(input),
         }
     }
 }

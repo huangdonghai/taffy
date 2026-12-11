@@ -57,8 +57,9 @@ pub use self::float::{BfcSlot, ContentSlot, FloatContext, FloatIntrinsicWidthCal
 use crate::geometry::{Line, Point, Size};
 use crate::style::{AvailableSpace, ContainingBlockClaims, CoreStyle, Overflow, Position};
 use crate::tree::{
-    AxisStaticAlign, AxisStaticEdge, AxisStaticPosition, Layout, LayoutInput, LayoutOutput, LayoutPartialTree,
-    LayoutPartialTreeExt, NodeId, OofCandidate, OofCandidates, RequestedAxis, RoundTree, RunMode, SizingMode,
+    AxisStaticAlign, AxisStaticEdge, AxisStaticPosition, BreakToken, Fragmentainer, Layout, LayoutInput, LayoutOutput,
+    LayoutPartialTree, LayoutPartialTreeExt, NodeId, OofCandidate, OofCandidates, RequestedAxis, RoundTree, RunMode,
+    SizingMode,
 };
 use crate::util::debug::{debug_log, debug_log_node, debug_pop_node, debug_push_node};
 use crate::util::sys::{round, Vec};
@@ -130,7 +131,9 @@ pub fn compute_root_layout(
         );
         (layout, surfaced)
     } else {
-        compute_in_flow_root_layout(tree, root, available_space, &mut root_is_cached)
+        let (layout, candidates, _, _) =
+            compute_in_flow_root_layout(tree, root, available_space, &mut root_is_cached, None, None);
+        (layout, candidates)
     };
 
     // Final positioning pass for out-of-flow boxes with no nearer containing block: the initial
@@ -192,7 +195,9 @@ fn compute_in_flow_root_layout(
     root: NodeId,
     available_space: Size<AvailableSpace>,
     root_is_cached: &mut bool,
-) -> (Layout, OofCandidates) {
+    fragmentainer: Option<Fragmentainer>,
+    break_token: Option<BreakToken>,
+) -> (Layout, OofCandidates, Option<BreakToken>, f32) {
     let mut known_dimensions = Size::NONE;
 
     // The available space passed to the root excludes the root's margins
@@ -264,11 +269,15 @@ fn compute_in_flow_root_layout(
         axis: RequestedAxis::Both,
         run_mode: RunMode::PerformLayout,
         vertical_margins_are_collapsible: Line::FALSE,
+        fragmentainer,
+        break_token,
     };
     *root_is_cached = tree.cache_get(root, &inputs).is_some();
 
     // Recursively compute node layout
     let mut output = tree.compute_child_layout(root, inputs);
+    let outgoing_token = output.break_token;
+    let consumed_block_size = output.consumed_block_size;
     let style = tree.get_core_container_style(root);
     let padding =
         style.padding().resolve_or_zero(available_space.width.into_option(), |val, basis| tree.calc(val, basis));
@@ -322,7 +331,32 @@ fn compute_in_flow_root_layout(
     };
     tree.set_unrounded_layout(root, &layout);
 
-    (layout, output.oof_candidates.take())
+    (layout, output.oof_candidates.take(), outgoing_token, consumed_block_size)
+}
+
+/// Lay out the root's in-flow content into one fragmentainer.
+///
+/// Returns the fragment's layout, where the next fragmentainer resumes (`None` when the flow
+/// ended), and the block size the fragment consumed. The out-of-flow positioning pass is not run
+/// here: a fragmented document lays its fixed/absolute boxes out per fragmentainer, which the
+/// driver does once that part of the model exists.
+pub fn compute_root_layout_fragmented(
+    tree: &mut (impl crate::tree::LayoutContainingBlock + CacheTree),
+    root: NodeId,
+    available_space: Size<AvailableSpace>,
+    fragmentainer: Fragmentainer,
+    break_token: Option<BreakToken>,
+) -> (Layout, Option<BreakToken>, f32) {
+    let mut root_is_cached = false;
+    let (layout, _candidates, break_token, consumed_block_size) = compute_in_flow_root_layout(
+        tree,
+        root,
+        available_space,
+        &mut root_is_cached,
+        Some(fragmentainer),
+        break_token,
+    );
+    (layout, break_token, consumed_block_size)
 }
 
 /// Attempts to find a cached layout for the specified node and layout inputs.

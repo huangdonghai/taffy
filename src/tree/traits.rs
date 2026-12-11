@@ -201,6 +201,17 @@ pub trait LayoutPartialTree: TraversePartialTree {
 
     /// Compute the specified node's size or full layout given the specified constraints
     fn compute_child_layout(&mut self, node_id: NodeId, inputs: LayoutInput) -> LayoutOutput;
+
+    /// Whether `ancestor` is `descendant` or one of its ancestors.
+    ///
+    /// A break token names the box that will consume it. A fragmented ancestor uses this to
+    /// route the token to the child whose subtree contains that box, and to skip the siblings
+    /// that the previous fragmentainer already placed. The default only recognises a node as its
+    /// own ancestor, which is enough for trees that never produce break tokens.
+    #[inline(always)]
+    fn is_ancestor(&self, ancestor: NodeId, descendant: NodeId) -> bool {
+        ancestor == descendant
+    }
 }
 
 /// Extends [`LayoutPartialTree`] with the operations needed by the out-of-flow positioning pass
@@ -415,6 +426,8 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 axis: axis.into(),
                 run_mode: RunMode::ComputeSize,
                 vertical_margins_are_collapsible,
+                fragmentainer: None,
+                break_token: None,
             },
         )
         .size
@@ -444,6 +457,8 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 axis: RequestedAxis::Both,
                 run_mode: RunMode::ComputeSize,
                 vertical_margins_are_collapsible,
+                fragmentainer: None,
+                break_token: None,
             },
         )
         .size
@@ -471,6 +486,8 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 axis: RequestedAxis::Both,
                 run_mode: RunMode::PerformLayout,
                 vertical_margins_are_collapsible,
+                fragmentainer: None,
+                break_token: None,
             },
         )
     }
