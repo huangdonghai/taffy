@@ -384,6 +384,12 @@ pub trait LayoutBlockContainer: LayoutPartialTree {
     /// Interpreted in the container's axes (see [`LayoutPartialTree::get_core_container_style`]).
     fn get_block_child_style(&self, child_node_id: NodeId) -> Self::BlockItemStyle<'_>;
 
+    /// Whether the node is an anonymous box the layout generated rather than an element's own
+    /// box. Anonymous boxes do not carry the author's `break-inside`.
+    fn is_anonymous_node(&self, _node_id: NodeId) -> bool {
+        false
+    }
+
     /// Compute the specified node's size or full layout given the specified constraints
     #[cfg(feature = "block_layout")]
     fn compute_block_child_layout(

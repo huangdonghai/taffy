@@ -1714,6 +1714,7 @@ fn perform_final_layout_on_in_flow_children(
             // A continuation is not measured again: its earlier content is already on a page.
             if let Some(fragmentainer) = fragmentainer {
                 if item.avoid_break_inside
+                    && !tree.is_anonymous_node(item.node_id)
                     && !item.is_table
                     && !item_is_float
                     && !item.position.is_out_of_flow()
