@@ -1998,6 +1998,7 @@ fn determine_hypothetical_cross_size(
                     vertical_margins_are_collapsible: Line::FALSE,
                     fragmentainer: None,
                     break_token: None,
+                    page_name: None,
                 },
             )
             .size
@@ -2080,6 +2081,7 @@ fn calculate_children_base_lines(
                     vertical_margins_are_collapsible: Line::FALSE,
                     fragmentainer: None,
                     break_token: None,
+                    page_name: None,
                 },
             );
 
@@ -2564,6 +2566,7 @@ fn calculate_flex_item(
             vertical_margins_are_collapsible: Line::FALSE,
             fragmentainer: None,
             break_token: None,
+            page_name: None,
         },
     );
     let LayoutOutput {

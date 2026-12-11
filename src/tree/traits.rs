@@ -428,6 +428,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 vertical_margins_are_collapsible,
                 fragmentainer: None,
                 break_token: None,
+                page_name: None,
             },
         )
         .size
@@ -459,6 +460,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 vertical_margins_are_collapsible,
                 fragmentainer: None,
                 break_token: None,
+                page_name: None,
             },
         )
         .size
@@ -488,6 +490,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 vertical_margins_are_collapsible,
                 fragmentainer: None,
                 break_token: None,
+                page_name: None,
             },
         )
     }

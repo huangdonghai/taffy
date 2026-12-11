@@ -97,6 +97,13 @@ fn fnv_u64(mut hash: u64, value: u64) -> u64 {
 /// break token are therefore part of the cache key, exactly like the known dimensions.
 fn fragmentation_cache_key(input: &LayoutInput) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    match input.page_name {
+        None => hash = fnv_u64(hash, 0),
+        Some(name) => {
+            hash = fnv_u64(hash, 1);
+            hash = fnv_u64(hash, name);
+        }
+    }
     match input.fragmentainer {
         None => hash = fnv_u64(hash, 0),
         Some(fragmentainer) => {
@@ -135,6 +142,7 @@ fn fragmentation_cache_key(input: &LayoutInput) -> u64 {
                 text_offset,
                 consumed_block_size,
                 forced_break,
+                page_name,
             } = token;
             let kind = match kind {
                 crate::tree::BreakTokenKind::Block => 1u64,
@@ -166,6 +174,13 @@ fn fragmentation_cache_key(input: &LayoutInput) -> u64 {
                     crate::BreakBetween::AvoidRegion => 9,
                 },
             );
+            match page_name {
+                None => hash = fnv_u64(hash, 0),
+                Some(name) => {
+                    hash = fnv_u64(hash, 1);
+                    hash = fnv_u64(hash, name);
+                }
+            }
         }
     }
     hash

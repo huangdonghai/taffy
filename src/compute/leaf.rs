@@ -111,6 +111,7 @@ where
                 oof_candidates: crate::tree::OofCandidates::NONE,
                 oof_positioning_area: None,
                 break_token: None,
+                page_name: None,
                 consumed_block_size: 0.0,
             };
         };
@@ -187,6 +188,7 @@ where
         oof_candidates: crate::tree::OofCandidates::NONE,
         oof_positioning_area: None,
         break_token: None,
+        page_name: None,
         consumed_block_size: 0.0,
     }
 }

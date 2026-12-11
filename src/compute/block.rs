@@ -374,6 +374,10 @@ struct BlockItem {
     break_after: BreakBetween,
     /// `break-inside` forbids splitting this item across fragmentainers.
     avoid_break_inside: bool,
+    /// The item's own `page` name, as a hash.
+    page_name: Option<u64>,
+    /// Whether the item holds content whose page name it declares.
+    names_page: bool,
 
     #[cfg(feature = "float_layout")]
     /// The `float` style of the node
@@ -559,6 +563,7 @@ fn compute_inner(
         vertical_margins_are_collapsible,
         fragmentainer,
         break_token,
+        page_name: input_page_name,
         ..
     } = inputs;
 
@@ -665,7 +670,16 @@ fn compute_inner(
     let text_align = style.text_align();
     let align_content = style.align_content();
     let justify_items = style.justify_items();
+    let own_page_name = style.page_name();
     drop(style);
+
+    // The name this block's content inherits (its own `page` or the flow's), and the name the
+    // content actually resumed under (the token's, when the page continues). A wrapper's name
+    // does not propagate to its following siblings, so these are not the same thing.
+    let inherited_page_name = own_page_name.or(input_page_name);
+    let current_page_name = break_token
+        .and_then(|token| token.page_name)
+        .or(inherited_page_name);
 
     // 1. Generate items
     let mut items = generate_item_list(tree, node_id, container_content_box_size);
@@ -716,6 +730,7 @@ fn compute_inner(
         last_child_bottom_margin_set,
         mut first_baseline,
         break_token,
+        page_name,
     ) = perform_final_layout_on_in_flow_children(
         tree,
         run_mode,
@@ -736,6 +751,8 @@ fn compute_inner(
         node_id,
         fragmentainer,
         break_token,
+        inherited_page_name,
+        current_page_name,
     );
 
     // Root BFCs contain floats
@@ -855,6 +872,7 @@ fn compute_inner(
         oof_positioning_area: None,
         break_token,
         consumed_block_size: if fragmentainer.is_some() { intrinsic_outer_height } else { 0.0 },
+        page_name,
     };
 
     // Short-circuit if computing size.
@@ -1009,6 +1027,8 @@ fn generate_item_list(
                 break_before: child_style.break_before(),
                 break_after: child_style.break_after(),
                 avoid_break_inside: child_style.avoid_break_inside(),
+                page_name: child_style.page_name(),
+                names_page: child_style.names_page(),
                 #[cfg(feature = "float_layout")]
                 float,
                 #[cfg(feature = "float_layout")]
@@ -1187,7 +1207,17 @@ fn perform_final_layout_on_in_flow_children(
     node_id: NodeId,
     fragmentainer: Option<Fragmentainer>,
     incoming_token: Option<BreakToken>,
-) -> (Rect<f32>, f32, CollapsibleMarginSet, CollapsibleMarginSet, Option<f32>, Option<BreakToken>) {
+    inherited_page_name: Option<u64>,
+    current_page_name: Option<u64>,
+) -> (
+    Rect<f32>,
+    f32,
+    CollapsibleMarginSet,
+    CollapsibleMarginSet,
+    Option<f32>,
+    Option<BreakToken>,
+    Option<u64>,
+) {
     // Resolve container_inner_width for sizing child nodes using initial content_box_inset
     let container_inner_width = (container_outer_width - resolved_content_box_inset.horizontal_axis_sum()).max(0.0);
     let container_percentage_resolution_height =
@@ -1250,6 +1280,12 @@ fn perform_final_layout_on_in_flow_children(
     }
     let mut outgoing_token: Option<BreakToken> = None;
     let last_in_flow_index = items.iter().rposition(|item| !item.position.is_out_of_flow());
+    // The name content inherits from this block (its own `page` or the flow's), and the name the
+    // content placed so far has used. An `auto` child takes the inherited name, while a change
+    // against the running name forces a break.
+    let inherited_page = inherited_page_name;
+    let mut current_page = current_page_name;
+    let mut saw_content = false;
 
     #[cfg(feature = "float_layout")]
     let mut has_active_floats = block_ctx.has_active_floats(committed_y_offset);
@@ -1291,8 +1327,50 @@ fn perform_final_layout_on_in_flow_children(
                 text_offset: 0,
                 consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
                 forced_break: item.break_before,
+                page_name: item.page_name.or(inherited_page),
             });
             break;
+        }
+
+        // A change of page name forces a break before the content that changes it (CSS Page 3
+        // §6.5). A wrapper's own name applies to its content, so the break falls before the
+        // wrapper; a name on content itself falls before that content.
+        if fragment_limit.is_some()
+            && !item.position.is_out_of_flow()
+            && !item_is_float
+            && this_child_token.is_none()
+        {
+            let page_has_content = match fragmentainer {
+                Some(fragmentainer) => {
+                    !fragmentainer.is_first
+                        || committed_y_offset > resolved_content_box_inset.top + 0.5
+                }
+                None => false,
+            };
+            let child_page = if item.names_page {
+                item.page_name.or(inherited_page)
+            } else {
+                item.page_name
+            };
+            // A wrapper with no `page` of its own does not name the page; only content does.
+            let changes_name = if item.names_page {
+                child_page != current_page
+            } else {
+                child_page.is_some() && child_page != current_page
+            };
+            if changes_name && page_has_content {
+                outgoing_token = Some(BreakToken {
+                    kind: BreakTokenKind::Block,
+                    node: node_id,
+                    child_index: item_index as u32,
+                    line_index: 0,
+                    text_offset: 0,
+                    consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
+                    forced_break: BreakBetween::Page,
+                    page_name: child_page,
+                });
+                break;
+            }
         }
         if item.position.is_out_of_flow() {
             let x = match direction {
@@ -1372,6 +1450,7 @@ fn perform_final_layout_on_in_flow_children(
                                 text_offset: 0,
                                 consumed_block_size: used,
                                 forced_break: BreakBetween::Auto,
+                                page_name: current_page,
                             });
                             break;
                         }
@@ -1674,6 +1753,7 @@ fn perform_final_layout_on_in_flow_children(
                             text_offset: 0,
                             consumed_block_size: used_block_size,
                             forced_break: BreakBetween::Auto,
+                            page_name: current_page,
                         });
                         break;
                     }
@@ -1691,6 +1771,7 @@ fn perform_final_layout_on_in_flow_children(
                 vertical_margins_are_collapsible: if item.is_in_same_bfc { Line::TRUE } else { Line::FALSE },
                 fragmentainer: child_fragmentainer,
                 break_token: this_child_token,
+                page_name: inherited_page,
             };
 
             #[cfg(feature = "float_layout")]
@@ -1738,6 +1819,7 @@ fn perform_final_layout_on_in_flow_children(
             };
             item.oof_candidates = item_layout.oof_candidates.take();
             let item_break_token = item_layout.break_token;
+            let item_page_name = item_layout.page_name;
             let final_size = item_layout.size;
 
             let top_margin_set = item_layout.top_margin.collapse_with_margin(item_margin.top.unwrap_or(0.0));
@@ -1893,6 +1975,7 @@ fn perform_final_layout_on_in_flow_children(
                                 text_offset: 0,
                                 consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
                                 forced_break: BreakBetween::Auto,
+                                page_name: current_page,
                             });
                             break;
                         }
@@ -2075,6 +2158,19 @@ fn perform_final_layout_on_in_flow_children(
                 block_ctx.commit_strut();
             }
 
+            // The content just placed determines the name the flow goes on with. A block's
+            // output carries the last name its subtree used; a content box names the page with
+            // its own `page` value (or keeps the inherited one).
+            if !item_is_float && !item.position.is_out_of_flow() {
+                if item.names_page {
+                    current_page = item.page_name.or(inherited_page);
+                    saw_content = true;
+                } else if let Some(name) = item_page_name {
+                    current_page = Some(name);
+                    saw_content = true;
+                }
+            }
+
             // The child's content continues in the next fragmentainer: this fragment ends where
             // the child's fragment does, and the child's token is the resume point.
             if let Some(token) = item_break_token {
@@ -2096,6 +2192,7 @@ fn perform_final_layout_on_in_flow_children(
                     text_offset: 0,
                     consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
                     forced_break: item.break_after,
+                    page_name: current_page,
                 });
                 break;
             }
@@ -2116,6 +2213,7 @@ fn perform_final_layout_on_in_flow_children(
 
     committed_y_offset += resolved_content_box_inset.bottom + bottom_y_margin_offset;
     let content_height = f32_max(0.0, committed_y_offset);
+    let page_name = if saw_content { current_page } else { None };
     (
         inflow_overflow_rect,
         content_height,
@@ -2123,5 +2221,6 @@ fn perform_final_layout_on_in_flow_children(
         last_child_bottom_margin_set,
         first_baseline,
         outgoing_token,
+        page_name,
     )
 }

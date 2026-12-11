@@ -23,6 +23,12 @@ pub trait BlockContainerStyle: CoreStyle {
     fn justify_items(&self) -> AlignItems {
         Style::<Self::CustomIdent>::DEFAULT.justify_items
     }
+
+    /// The box's own `page` name, as a hash. `None` is `page: auto`.
+    #[inline(always)]
+    fn page_name(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// The set of styles required for a Block layout item (child of a Block container)
@@ -85,6 +91,19 @@ pub trait BlockItemStyle: CoreStyle {
     /// Whether `break-inside` forbids splitting this item across fragmentainers.
     #[inline(always)]
     fn avoid_break_inside(&self) -> bool {
+        false
+    }
+
+    /// The item's own `page` name, as a hash. `None` is `page: auto`.
+    #[inline(always)]
+    fn page_name(&self) -> Option<u64> {
+        None
+    }
+
+    /// Whether this item holds content whose page name is the one it declares: an inline root
+    /// or a replaced element. A wrapper's own name applies to its descendants' content instead.
+    #[inline(always)]
+    fn names_page(&self) -> bool {
         false
     }
 }

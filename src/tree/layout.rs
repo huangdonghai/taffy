@@ -203,6 +203,8 @@ pub struct BreakToken {
     /// A page sequence reads `Left`/`Right` to insert the blank page that puts the resumed
     /// content on the requested side of the spread.
     pub forced_break: crate::BreakBetween,
+    /// The page name in effect where the next fragmentainer resumes.
+    pub page_name: Option<u64>,
 }
 
 /// A struct containing the inputs constraints/hints for laying out a node, which are passed in by the parent
@@ -255,6 +257,11 @@ pub struct LayoutInput {
     /// belongs to the same layout algorithm that produced it; an ancestor passes it down to the
     /// child whose `NodeId` it names.
     pub break_token: Option<BreakToken>,
+    /// The page name in effect at this box's content, inherited from the parent flow.
+    ///
+    /// `Some` is a hash of the CSS `page` name; `None` means the content is on an unnamed page.
+    /// A change of name forces a page break (CSS Page 3 §6.5), which the block layout performs.
+    pub page_name: Option<u64>,
 }
 
 impl LayoutInput {
@@ -272,6 +279,7 @@ impl LayoutInput {
         vertical_margins_are_collapsible: Line::FALSE,
         fragmentainer: None,
         break_token: None,
+        page_name: None,
     };
 
     /// Swap the horizontal and vertical axes of every per-axis input.
@@ -295,6 +303,7 @@ impl LayoutInput {
             // pass fragments in, and the next pass receives them unchanged.
             fragmentainer: self.fragmentainer,
             break_token: self.break_token,
+            page_name: self.page_name,
         }
     }
 }
@@ -611,6 +620,9 @@ pub struct LayoutOutput {
     /// How much block-axis space the fragment in this receiving fragmentainer consumed, when
     /// fragmented (zero for an unfragmented layout).
     pub consumed_block_size: f32,
+    /// The last page name used by content laid out in this fragment, if any. `None` means the
+    /// fragment laid out no named content; a parent keeps its current name in that case.
+    pub page_name: Option<u64>,
 }
 
 impl LayoutOutput {
@@ -627,6 +639,7 @@ impl LayoutOutput {
         oof_positioning_area: None,
         break_token: None,
         consumed_block_size: 0.0,
+        page_name: None,
     };
 
     /// A blank layout output
@@ -650,6 +663,7 @@ impl LayoutOutput {
             oof_positioning_area: None,
             break_token: None,
             consumed_block_size: 0.0,
+            page_name: None,
         }
     }
 
@@ -678,6 +692,7 @@ impl LayoutOutput {
             // Both are already expressed along the flow's block axis; see `LayoutInput::transpose`.
             break_token: self.break_token,
             consumed_block_size: self.consumed_block_size,
+            page_name: self.page_name,
         }
     }
 
