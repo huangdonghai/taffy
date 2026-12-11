@@ -652,9 +652,18 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
     .maybe_clamp(min_size, max_size);
 
     let oof_fragment = tree.oof_fragment_context(candidate.node);
+    // A fragmenting out-of-flow box determines its block size from the fragmentainer, not from
+    // the measured full size: an explicit known height would stop every content algorithm from
+    // producing a break token.
+    let mut oof_known_dimensions = final_size.map(Some);
+    let mut oof_known_definite = Size { width: true, height: true };
+    if oof_fragment.is_some() {
+        oof_known_dimensions.height = None;
+        oof_known_definite.height = false;
+    }
     let layout_input = LayoutInput {
-        known_dimensions: final_size.map(Some),
-        known_dimensions_are_definite: Size { width: true, height: true },
+        known_dimensions: oof_known_dimensions,
+        known_dimensions_are_definite: oof_known_definite,
         parent_size: area_size.map(Some),
         available_space,
         sizing_mode: SizingMode::ContentSize,
