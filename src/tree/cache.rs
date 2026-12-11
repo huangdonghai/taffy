@@ -149,8 +149,9 @@ fn fragmentation_cache_key(input: &LayoutInput) -> u64 {
                 crate::tree::BreakTokenKind::Inline => 2u64,
                 crate::tree::BreakTokenKind::Table => 3u64,
                 crate::tree::BreakTokenKind::Flex => 4u64,
-                crate::tree::BreakTokenKind::Column => 5u64,
-                crate::tree::BreakTokenKind::OutOfFlow => 6u64,
+                crate::tree::BreakTokenKind::Grid => 5u64,
+                crate::tree::BreakTokenKind::Column => 6u64,
+                crate::tree::BreakTokenKind::OutOfFlow => 7u64,
             };
             hash = fnv_u64(hash, 1);
             hash = fnv_u64(hash, kind);

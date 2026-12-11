@@ -170,6 +170,8 @@ pub enum BreakTokenKind {
     Table,
     /// A flex container.
     Flex,
+    /// A grid container.
+    Grid,
     /// A multi-column container.
     Column,
     /// An out-of-flow box laid out next to a fragmented flow.
