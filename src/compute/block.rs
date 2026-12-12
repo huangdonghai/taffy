@@ -1300,6 +1300,18 @@ fn perform_final_layout_on_in_flow_children(
     let mut current_page = current_page_name;
     let mut saw_content = false;
     let mut has_page_content = page_has_content;
+    // A page a page-name break opened starts empty when the break's first box is a content
+    // box the author made zero-height: its name runs through the flow, but the next content's
+    // name change does not break the page again (`page-name-zero-height-001`). An empty named
+    // wrapper (no content of its own) is not this case: it starts a named page of its own.
+    if page_has_content
+        && incoming_token.is_some_and(|token| token.page_name.is_some())
+        && incoming_token
+            .and_then(|token| items.get(token.child_index as usize))
+            .is_some_and(|item| item.names_page && item.size.height == Some(0.0))
+    {
+        has_page_content = false;
+    }
 
     #[cfg(feature = "float_layout")]
     let mut has_active_floats = block_ctx.has_active_floats(committed_y_offset);
