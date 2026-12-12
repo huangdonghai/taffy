@@ -2000,6 +2000,7 @@ fn determine_hypothetical_cross_size(
                     break_token: None,
                     page_name: None,
                     running_page_name: None,
+                    page_has_content: false,
                     suppress_page_name_breaks: false,
                 },
             )
@@ -2085,6 +2086,7 @@ fn calculate_children_base_lines(
                     break_token: None,
                     page_name: None,
                     running_page_name: None,
+                    page_has_content: false,
                     suppress_page_name_breaks: false,
                 },
             );
@@ -2572,6 +2574,7 @@ fn calculate_flex_item(
             break_token: None,
             page_name: None,
             running_page_name: None,
+            page_has_content: false,
             suppress_page_name_breaks: false,
         },
     );

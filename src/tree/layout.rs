@@ -270,9 +270,13 @@ pub struct LayoutInput {
     /// names the content inside it must not restart the sequence, or the content's name would
     /// appear unchanged and the break between the two would be missed.
     ///
-    /// The outer `Option` says whether the page already has content; the inner one is that
-    /// content's name (`None` is the unnamed page, which is different from having no name yet).
+    /// The inner `Option` is that content's name (`None` is the unnamed page, which is
+    /// different from having no name yet).
     pub running_page_name: Option<Option<u64>>,
+    /// Whether the current page already has content, which is what lets a page-name change
+    /// force a break. A new page knows the running name but starts out empty, so the first
+    /// content on it only names the page.
+    pub page_has_content: bool,
     /// Whether a page-name change inside this box may force a page break. Out-of-flow content
     /// is not part of the page's name sequence, so its layout sets this.
     pub suppress_page_name_breaks: bool,
@@ -295,6 +299,7 @@ impl LayoutInput {
         break_token: None,
         page_name: None,
         running_page_name: None,
+        page_has_content: false,
         suppress_page_name_breaks: false,
     };
 
@@ -321,6 +326,7 @@ impl LayoutInput {
             break_token: self.break_token,
             page_name: self.page_name,
             running_page_name: self.running_page_name,
+            page_has_content: self.page_has_content,
             suppress_page_name_breaks: self.suppress_page_name_breaks,
         }
     }

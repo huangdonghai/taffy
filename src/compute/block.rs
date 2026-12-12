@@ -565,6 +565,7 @@ fn compute_inner(
         break_token,
         page_name: input_page_name,
         running_page_name: input_running_page,
+        page_has_content: input_page_has_content,
         suppress_page_name_breaks: input_suppress_page_name_breaks,
         ..
     } = inputs;
@@ -759,7 +760,7 @@ fn compute_inner(
         break_token,
         inherited_page_name,
         current_page_name,
-        input_running_page.is_some(),
+        input_page_has_content,
         input_suppress_page_name_breaks,
     );
 
@@ -1381,6 +1382,33 @@ fn perform_final_layout_on_in_flow_children(
                 break;
             }
         }
+        // A wrapper with its own `page` and no rendered content still starts that page. The
+        // break is placed before the wrapper, so the wrapper's page is the one its empty box
+        // names; the content after it changes the name again and breaks on its own.
+        if fragment_limit.is_some()
+            && item.page_name.is_some()
+            && !item.names_page
+            && !suppress_page_name_breaks
+            && !item.position.is_out_of_flow()
+            && !item_is_float
+            && this_child_token.is_none()
+            && !tree.subtree_has_content(item.node_id)
+        {
+            let child_page = item.page_name.or(inherited_page);
+            if has_page_content && child_page != current_page {
+                outgoing_token = Some(BreakToken {
+                    kind: BreakTokenKind::Block,
+                    node: node_id,
+                    child_index: item_index as u32,
+                    line_index: 0,
+                    text_offset: 0,
+                    consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
+                    forced_break: BreakBetween::Page,
+                    page_name: child_page,
+                });
+                break;
+            }
+        }
         if item.position.is_out_of_flow() {
             let x = match direction {
                 Direction::Ltr => resolved_content_box_inset.left,
@@ -1783,6 +1811,7 @@ fn perform_final_layout_on_in_flow_children(
                 break_token: this_child_token,
                 page_name: inherited_page,
                 running_page_name: has_page_content.then_some(current_page),
+                page_has_content: has_page_content,
                 suppress_page_name_breaks,
             };
 
@@ -2215,11 +2244,14 @@ fn perform_final_layout_on_in_flow_children(
                     // (`page-name-zero-height-001`).
                     current_page = item.page_name.or(inherited_page);
                     saw_content = true;
-                    has_page_content |= item_block_size > 0.5;
+                    // A box whose own block size the author made zero still runs its page
+                    // name through the flow, but it does not make the page used: the content
+                    // after it stays on the same page (`page-name-zero-height-001`).
+                    has_page_content |= item_block_size > 0.5 && item.size.height != Some(0.0);
                 } else if item_has_page_content {
                     current_page = item_page_name;
                     saw_content = true;
-                    has_page_content |= item_block_size > 0.5;
+                    has_page_content |= item_block_size > 0.5 && item.size.height != Some(0.0);
                 }
             }
 

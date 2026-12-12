@@ -112,6 +112,7 @@ fn fragmentation_cache_key(input: &LayoutInput) -> u64 {
             hash = fnv_u64(hash, name);
         }
     }
+    hash = fnv_u64(hash, u64::from(input.page_has_content));
     hash = fnv_u64(hash, u64::from(input.suppress_page_name_breaks));
     match input.fragmentainer {
         None => hash = fnv_u64(hash, 0),

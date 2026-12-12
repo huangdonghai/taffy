@@ -132,7 +132,7 @@ pub fn compute_root_layout(
         (layout, surfaced)
     } else {
         let (layout, candidates, _, _, _) =
-            compute_in_flow_root_layout(tree, root, available_space, &mut root_is_cached, None, None);
+            compute_in_flow_root_layout(tree, root, available_space, &mut root_is_cached, None, None, false);
         (layout, candidates)
     };
 
@@ -213,6 +213,7 @@ fn compute_in_flow_root_layout(
     root_is_cached: &mut bool,
     fragmentainer: Option<Fragmentainer>,
     break_token: Option<BreakToken>,
+    page_has_content: bool,
 ) -> (Layout, OofCandidates, Option<BreakToken>, f32, Option<u64>) {
     let mut known_dimensions = Size::NONE;
 
@@ -288,7 +289,9 @@ fn compute_in_flow_root_layout(
         fragmentainer,
         break_token,
         page_name: None,
-        running_page_name: None,
+        // The break that started this page names it; content after it changes the name again.
+        running_page_name: break_token.and_then(|token| token.page_name).map(Some),
+        page_has_content,
         suppress_page_name_breaks: false,
     };
     *root_is_cached = tree.cache_get(root, &inputs).is_some();
@@ -372,6 +375,7 @@ pub fn compute_root_layout_fragmented(
     available_space: Size<AvailableSpace>,
     fragmentainer: Fragmentainer,
     break_token: Option<BreakToken>,
+    page_has_content: bool,
 ) -> (Layout, Option<BreakToken>, f32, Option<u64>) {
     let mut root_is_cached = false;
     let (layout, candidates, break_token, consumed_block_size, page_name) =
@@ -382,6 +386,7 @@ pub fn compute_root_layout_fragmented(
             &mut root_is_cached,
             Some(fragmentainer),
             break_token,
+            page_has_content,
         );
     // Fixed boxes repeat on every page; absolute boxes are laid out against this page's ICB.
     finish_root_layout(tree, root, &layout, candidates, available_space, root_is_cached);

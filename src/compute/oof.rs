@@ -678,6 +678,7 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
         break_token: fragmenting.and_then(|(_, token)| token),
         page_name: None,
         running_page_name: None,
+        page_has_content: false,
         suppress_page_name_breaks: true,
     };
     before_layout(tree, &layout_input);

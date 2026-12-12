@@ -409,6 +409,13 @@ pub trait LayoutBlockContainer: LayoutPartialTree {
         false
     }
 
+    /// Whether a node's subtree holds rendered in-flow content. A wrapper with its own `page`
+    /// but no content still starts that page; a wrapper whose content returns to the running
+    /// page name starts nothing.
+    fn subtree_has_content(&self, _node_id: NodeId) -> bool {
+        true
+    }
+
     /// Compute the specified node's size or full layout given the specified constraints
     #[cfg(feature = "block_layout")]
     fn compute_block_child_layout(
@@ -455,6 +462,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 break_token: None,
                 page_name: None,
                 running_page_name: None,
+                page_has_content: false,
                 suppress_page_name_breaks: false,
             },
         )
@@ -489,6 +497,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 break_token: None,
                 page_name: None,
                 running_page_name: None,
+                page_has_content: false,
                 suppress_page_name_breaks: false,
             },
         )
@@ -521,6 +530,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 break_token: None,
                 page_name: None,
                 running_page_name: None,
+                page_has_content: false,
                 suppress_page_name_breaks: false,
             },
         )
