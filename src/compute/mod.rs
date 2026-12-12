@@ -289,6 +289,7 @@ fn compute_in_flow_root_layout(
         break_token,
         page_name: None,
         running_page_name: None,
+        suppress_page_name_breaks: false,
     };
     *root_is_cached = tree.cache_get(root, &inputs).is_some();
 

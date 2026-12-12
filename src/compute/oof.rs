@@ -652,12 +652,16 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
     .maybe_clamp(min_size, max_size);
 
     let oof_fragment = tree.oof_fragment_context(candidate.node);
-    // A fragmenting out-of-flow box determines its block size from the fragmentainer, not from
-    // the measured full size: an explicit known height would stop every content algorithm from
-    // producing a break token.
+    // Only a box that overflows this page (or already has a resume token) is fragmented:
+    // it determines its block size from the fragmentainer, so its known height must stay open
+    // and its own size styles apply. A box that fits keeps the unfragmented ContentSize pass.
+    let fragmenting = oof_fragment.and_then(|(fragmentainer, token)| {
+        let overflows = final_size.height > fragmentainer.block_size + 0.5;
+        (token.is_some() || overflows).then_some((fragmentainer, token))
+    });
     let mut oof_known_dimensions = final_size.map(Some);
     let mut oof_known_definite = Size { width: true, height: true };
-    if oof_fragment.is_some() {
+    if fragmenting.is_some() {
         oof_known_dimensions.height = None;
         oof_known_definite.height = false;
     }
@@ -666,24 +670,30 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
         known_dimensions_are_definite: oof_known_definite,
         parent_size: area_size.map(Some),
         available_space,
-        sizing_mode: SizingMode::ContentSize,
+        sizing_mode: if fragmenting.is_some() { SizingMode::InherentSize } else { SizingMode::ContentSize },
         axis: RequestedAxis::Both,
         run_mode: RunMode::PerformLayout,
         vertical_margins_are_collapsible: Line::FALSE,
-        fragmentainer: oof_fragment.map(|(fragmentainer, _)| fragmentainer),
-        break_token: oof_fragment.and_then(|(_, token)| token),
+        fragmentainer: fragmenting.map(|(fragmentainer, _)| fragmentainer),
+        break_token: fragmenting.and_then(|(_, token)| token),
         page_name: None,
         running_page_name: None,
+        suppress_page_name_breaks: true,
     };
     before_layout(tree, &layout_input);
     let mut layout_output = tree.compute_child_layout(candidate.node, layout_input);
+    tree.note_oof_box_laid_out(candidate.node);
     if let Some(token) = layout_output.break_token {
         tree.record_oof_fragment_token(candidate.node, token);
     }
 
+    // The fragment's own size, not the measured full size, is what this page places. A
+    // fragmenting out-of-flow box continues from its token on the next page.
+    let box_size = if fragmenting.is_some() { layout_output.size } else { final_size };
+
     // Resolve auto margins <https://www.w3.org/TR/css-position-3/#abspos-margins>
-    let horizontal_margin = horizontal.resolve_margins(final_size.width);
-    let vertical_margin = vertical.resolve_margins(final_size.height);
+    let horizontal_margin = horizontal.resolve_margins(box_size.width);
+    let vertical_margin = vertical.resolve_margins(box_size.height);
     let resolved_margin = Rect {
         left: horizontal_margin.start,
         right: horizontal_margin.end,
@@ -693,8 +703,8 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
 
     // Align the margin box within the IMCB <https://www.w3.org/TR/css-position-3/#abspos-alignment>
     let location = Point {
-        x: horizontal.position(final_size.width, horizontal_margin) + area_offset.x,
-        y: vertical.position(final_size.height, vertical_margin) + area_offset.y,
+        x: horizontal.position(box_size.width, horizontal_margin) + area_offset.x,
+        y: vertical.position(box_size.height, vertical_margin) + area_offset.y,
     };
 
     // Note: axis intentionally switched here as scrollbars take up space in the opposite axis
@@ -706,7 +716,7 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
 
     let layout = Layout {
         order: candidate.order,
-        size: final_size,
+        size: box_size,
         #[cfg(feature = "content_size")]
         scrollable_overflow_rect: layout_output.scrollable_overflow_rect,
         scrollbar_size,

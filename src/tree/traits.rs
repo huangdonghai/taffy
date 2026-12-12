@@ -247,6 +247,10 @@ pub trait LayoutContainingBlock: LayoutPartialTree {
     /// Record the token an out-of-flow box resumes at on the next page.
     fn record_oof_fragment_token(&mut self, _node_id: NodeId, _token: BreakToken) {}
 
+    /// Record that an out-of-flow box was laid out on this page, so the caller can attach its
+    /// fragment even when it has no resume token (its first fragment can be on a later page).
+    fn note_oof_box_laid_out(&mut self, _node_id: NodeId) {}
+
     /// Clear the list of out-of-flow (absolute/fixed) boxes whose containing block is `node_id`.
     ///
     /// This is called (exactly once) for each node laid out with `RunMode::PerformLayout`, before
@@ -451,6 +455,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 break_token: None,
                 page_name: None,
                 running_page_name: None,
+                suppress_page_name_breaks: false,
             },
         )
         .size
@@ -484,6 +489,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 break_token: None,
                 page_name: None,
                 running_page_name: None,
+                suppress_page_name_breaks: false,
             },
         )
         .size
@@ -515,6 +521,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 break_token: None,
                 page_name: None,
                 running_page_name: None,
+                suppress_page_name_breaks: false,
             },
         )
     }

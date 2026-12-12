@@ -273,6 +273,9 @@ pub struct LayoutInput {
     /// The outer `Option` says whether the page already has content; the inner one is that
     /// content's name (`None` is the unnamed page, which is different from having no name yet).
     pub running_page_name: Option<Option<u64>>,
+    /// Whether a page-name change inside this box may force a page break. Out-of-flow content
+    /// is not part of the page's name sequence, so its layout sets this.
+    pub suppress_page_name_breaks: bool,
 }
 
 impl LayoutInput {
@@ -292,6 +295,7 @@ impl LayoutInput {
         break_token: None,
         page_name: None,
         running_page_name: None,
+        suppress_page_name_breaks: false,
     };
 
     /// Swap the horizontal and vertical axes of every per-axis input.
@@ -317,6 +321,7 @@ impl LayoutInput {
             break_token: self.break_token,
             page_name: self.page_name,
             running_page_name: self.running_page_name,
+            suppress_page_name_breaks: self.suppress_page_name_breaks,
         }
     }
 }

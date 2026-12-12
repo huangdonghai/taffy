@@ -565,6 +565,7 @@ fn compute_inner(
         break_token,
         page_name: input_page_name,
         running_page_name: input_running_page,
+        suppress_page_name_breaks: input_suppress_page_name_breaks,
         ..
     } = inputs;
 
@@ -759,6 +760,7 @@ fn compute_inner(
         inherited_page_name,
         current_page_name,
         input_running_page.is_some(),
+        input_suppress_page_name_breaks,
     );
 
     // Root BFCs contain floats
@@ -1217,6 +1219,7 @@ fn perform_final_layout_on_in_flow_children(
     inherited_page_name: Option<u64>,
     current_page_name: Option<u64>,
     page_has_content: bool,
+    suppress_page_name_breaks: bool,
 ) -> (
     Rect<f32>,
     f32,
@@ -1348,6 +1351,7 @@ fn perform_final_layout_on_in_flow_children(
         // descendant returns to the running name breaks nothing.
         if fragment_limit.is_some()
             && item.names_page
+            && !suppress_page_name_breaks
             && !item.position.is_out_of_flow()
             && !item_is_float
             && this_child_token.is_none()
@@ -1769,6 +1773,7 @@ fn perform_final_layout_on_in_flow_children(
                 break_token: this_child_token,
                 page_name: inherited_page,
                 running_page_name: has_page_content.then_some(current_page),
+                suppress_page_name_breaks,
             };
 
             #[cfg(feature = "float_layout")]
