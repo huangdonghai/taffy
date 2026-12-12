@@ -1307,6 +1307,16 @@ fn perform_final_layout_on_in_flow_children(
 
     for (item_index, item) in items.iter_mut().enumerate() {
         if item_index < resume_index {
+            // An out-of-flow box before the resume point takes no in-flow room, but its static
+            // position is still the fragment's content start: the box can be placed on this
+            // page even though its in-flow siblings resume here.
+            if item.position.is_out_of_flow() {
+                let x = match direction {
+                    Direction::Ltr => resolved_content_box_inset.left,
+                    Direction::Rtl => container_outer_width - resolved_content_box_inset.right,
+                };
+                item.static_position = Point { x, y: y_offset_for_absolute };
+            }
             continue;
         }
 
