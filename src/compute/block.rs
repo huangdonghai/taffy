@@ -1881,7 +1881,7 @@ fn perform_final_layout_on_in_flow_children(
             // move whole: `widows`/`orphans` could not be satisfied with the room left, so the
             // box belongs on the next page rather than in an empty fragment here.
             let move_whole = item_break_token.is_some_and(|token| {
-                token.kind == BreakTokenKind::Inline
+                matches!(token.kind, BreakTokenKind::Inline | BreakTokenKind::Table)
                     && token.line_index == 0
                     && token.consumed_block_size <= 0.5
             });
