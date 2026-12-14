@@ -188,6 +188,32 @@ impl BlockContext<'_> {
     }
 
     /// Position a floated box with the context. `id` identifies the box in [`Self::floats_placed_since`].
+    /// Where a floated box would be placed, without placing it.
+    ///
+    /// The float context is cloned for the probe: a float that belongs on the next fragmentainer
+    /// must not stay in this one's context, or a following `clear` would clear a float that is
+    /// not on this fragmentainer.
+    pub fn probe_floated_box(
+        &self,
+        floated_box: Size<f32>,
+        min_y: f32,
+        direction: FloatDirection,
+        clear: Clear,
+    ) -> Point<f32> {
+        let mut context = self.bfc.float_context.clone();
+        let mut pos = context.place_floated_box(
+            0,
+            floated_box,
+            min_y + self.y_offset,
+            self.content_box_insets,
+            direction,
+            clear,
+        );
+        pos.y -= self.y_offset;
+        pos.x -= self.insets[0];
+        pos
+    }
+
     pub fn place_floated_box(
         &mut self,
         id: u64,
@@ -1560,6 +1586,41 @@ fn perform_final_layout_on_in_flow_children(
                     committed_y_offset + active_collapsible_margin_set.resolve()
                 };
 
+                // A float that fits one fragmentainer but starts below the room left here moves
+                // whole to the next one. The probe runs on a copy of the float context: a float
+                // that moves must not stay in this fragmentainer's context, or a following
+                // `clear` would clear a float that is not on this fragmentainer.
+                let float_outer_height = item_layout.size.height
+                    + item_non_auto_margin.top
+                    + item_non_auto_margin.bottom;
+                let float_fits_one =
+                    float_outer_height <= fragmentainer.map_or(0.0, |f| f.full_block_size) + 0.5;
+                if float_continues.is_none()
+                    && (page_has_content || has_active_floats)
+                    && float_fits_one
+                    && fragment_limit.is_some_and(|limit| {
+                        let probe = block_ctx.probe_floated_box(
+                            margin_box,
+                            y_offset_for_float,
+                            float_direction,
+                            item.clear,
+                        );
+                        probe.y + margin_box.height > limit + 0.5
+                    })
+                {
+                    outgoing_token = Some(BreakToken {
+                        kind: BreakTokenKind::Block,
+                        node: node_id,
+                        child_index: item_index as u32,
+                        line_index: 0,
+                        text_offset: 0,
+                        consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
+                        forced_break: BreakBetween::Auto,
+                        page_name: current_page,
+                    });
+                    break;
+                }
+
                 let mut location = block_ctx.place_floated_box(
                     item.node_id.into(),
                     margin_box,
@@ -1624,31 +1685,6 @@ fn perform_final_layout_on_in_flow_children(
                         item.contain,
                         is_scroll_container,
                     ));
-                }
-
-                // A float that fits one fragmentainer but starts below the room left here moves
-                // whole to the next one. The placed position is what counts: earlier floats on
-                // this fragmentainer push it down without advancing the flow's block offset.
-                let float_outer_height = item_layout.size.height
-                    + item_non_auto_margin.top
-                    + item_non_auto_margin.bottom;
-                let float_bottom = location.y + item_layout.size.height + item_non_auto_margin.bottom;
-                if float_continues.is_none()
-                    && (page_has_content || has_active_floats)
-                    && float_outer_height <= fragmentainer.map_or(0.0, |f| f.full_block_size) + 0.5
-                    && fragment_limit.is_some_and(|limit| float_bottom > limit + 0.5)
-                {
-                    outgoing_token = Some(BreakToken {
-                        kind: BreakTokenKind::Block,
-                        node: node_id,
-                        child_index: item_index as u32,
-                        line_index: 0,
-                        text_offset: 0,
-                        consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
-                        forced_break: BreakBetween::Auto,
-                        page_name: current_page,
-                    });
-                    break;
                 }
 
                 // A float that does not finish here continues in the next fragmentainer. Its
