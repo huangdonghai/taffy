@@ -1506,17 +1506,42 @@ fn perform_final_layout_on_in_flow_children(
                     }
                 }
 
-                let mut item_layout = tree.perform_child_layout(
+                // A float taller than the fragmentainer shows one slice per fragmentainer: it
+                // is laid out against the depth left here and its token resumes the rest in the
+                // next one, like an in-flow box. A float that fits one fragmentainer but not the
+                // room left was moved whole above.
+                let float_used = (committed_y_offset - resolved_content_box_inset.top).max(0.0);
+                let float_fragmentainer = fragmentainer.map(|mut fragmentainer| {
+                    fragmentainer.block_size = (fragmentainer.block_size - float_used).max(0.0);
+                    fragmentainer.is_first = fragmentainer.is_first && float_used <= 0.5;
+                    fragmentainer
+                });
+                let mut item_layout = tree.compute_child_layout(
                     item.node_id,
-                    Size { width: item_known_width, height: item_known_height },
-                    parent_size,
-                    Size { width: item_available_width, height: AvailableSpace::MaxContent },
-                    SizingMode::InherentSize,
-                    // A float establishes a new block formatting context: its margins do not
-                    // collapse with the margins of its children
-                    Line::FALSE,
+                    LayoutInput {
+                        run_mode: RunMode::PerformLayout,
+                        sizing_mode: SizingMode::InherentSize,
+                        axis: RequestedAxis::Both,
+                        known_dimensions: Size { width: item_known_width, height: item_known_height },
+                        known_dimensions_are_definite: Size { width: true, height: true },
+                        parent_size,
+                        available_space: Size {
+                            width: item_available_width,
+                            height: AvailableSpace::MaxContent,
+                        },
+                        // A float establishes a new block formatting context: its margins do not
+                        // collapse with the margins of its children
+                        vertical_margins_are_collapsible: Line::FALSE,
+                        fragmentainer: float_fragmentainer,
+                        break_token: this_child_token,
+                        page_name: inherited_page,
+                        running_page_name: has_page_content.then_some(current_page),
+                        page_has_content: has_page_content,
+                        suppress_page_name_breaks,
+                    },
                 );
                 item.oof_candidates = item_layout.oof_candidates.take();
+                let float_continues = item_layout.break_token;
                 let margin_box = item_layout.size + item_non_auto_margin.sum_axes();
 
                 // Floats that occur between collapsing margins are positioned as if they had an otherwise
@@ -1601,6 +1626,38 @@ fn perform_final_layout_on_in_flow_children(
                     ));
                 }
 
+                // A float that fits one fragmentainer but starts below the room left here moves
+                // whole to the next one. The placed position is what counts: earlier floats on
+                // this fragmentainer push it down without advancing the flow's block offset.
+                let float_outer_height = item_layout.size.height
+                    + item_non_auto_margin.top
+                    + item_non_auto_margin.bottom;
+                let float_bottom = location.y + item_layout.size.height + item_non_auto_margin.bottom;
+                if float_continues.is_none()
+                    && (page_has_content || has_active_floats)
+                    && float_outer_height <= fragmentainer.map_or(0.0, |f| f.full_block_size) + 0.5
+                    && fragment_limit.is_some_and(|limit| float_bottom > limit + 0.5)
+                {
+                    outgoing_token = Some(BreakToken {
+                        kind: BreakTokenKind::Block,
+                        node: node_id,
+                        child_index: item_index as u32,
+                        line_index: 0,
+                        text_offset: 0,
+                        consumed_block_size: committed_y_offset - resolved_content_box_inset.top,
+                        forced_break: BreakBetween::Auto,
+                        page_name: current_page,
+                    });
+                    break;
+                }
+
+                // A float that does not finish here continues in the next fragmentainer. Its
+                // slice is placed first there; the content after it waits for that fragmentainer,
+                // so the flow does not continue below a float whose next slice is not laid out yet.
+                if let Some(token) = float_continues {
+                    outgoing_token = Some(token);
+                    break;
+                }
                 continue;
             }
 
