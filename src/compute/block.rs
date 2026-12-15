@@ -214,6 +214,7 @@ impl BlockContext<'_> {
         pos
     }
 
+    /// Place a floated box in this block's float context and return its position.
     pub fn place_floated_box(
         &mut self,
         id: u64,
