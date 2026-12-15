@@ -1454,9 +1454,14 @@ fn perform_final_layout_on_in_flow_children(
             };
             item.static_position = Point { x, y: y_offset_for_absolute }
         } else {
-            let item_margin = item
+            let mut item_margin = item
                 .margin
                 .map(|margin| margin.resolve_to_option(container_inner_width, |val, basis| tree.calc(val, basis)));
+            // Fragmentation truncates the margin at a break: a continuation does not pay
+            // its block-start margin again on the next fragmentainer.
+            if this_child_token.is_some() {
+                item_margin.top = Some(0.0);
+            }
             let item_non_auto_margin = item_margin.map(|m| m.unwrap_or(0.0));
             let item_non_auto_x_margin_sum = item_non_auto_margin.horizontal_axis_sum();
 
