@@ -1855,6 +1855,10 @@ fn perform_final_layout_on_in_flow_children(
             // start at its border box, so only the remaining depth is passed down. It begins at
             // the fragmentainer's start only when this block does and nothing precedes it here.
             let used_block_size = (committed_y_offset - resolved_content_box_inset.top).max(0.0);
+            // The child border box starts after this box's block-start border and padding.
+            // `fragmentainer.block_size` is border-box depth, so the padding/border already
+            // spent at the block-start edge also comes off the room left for the child.
+            let used_border_size = committed_y_offset.max(0.0);
             // A collapsed margin between preceding content and this child moves the child's
             // border box down without being part of `committed_y_offset`. It still consumes
             // room in this fragmentainer, so subtract it before handing the child the remaining
@@ -1868,7 +1872,7 @@ fn perform_final_layout_on_in_flow_children(
             };
             let child_fragmentainer = fragmentainer.map(|mut fragmentainer| {
                 fragmentainer.block_size =
-                    (fragmentainer.block_size - used_block_size - pending_margin).max(0.0);
+                    (fragmentainer.block_size - used_border_size - pending_margin).max(0.0);
                 fragmentainer.is_first = fragmentainer.is_first && used_block_size <= 0.5;
                 fragmentainer
             });
@@ -1900,7 +1904,7 @@ fn perform_final_layout_on_in_flow_children(
                     let outer_height = full_height
                         + item_margin.top.unwrap_or(0.0)
                         + item_margin.bottom.unwrap_or(0.0);
-                    let remaining = fragmentainer.block_size - used_block_size;
+                    let remaining = fragmentainer.block_size - used_border_size;
                     let page_has_content = !fragmentainer.is_first || used_block_size > 0.5;
                     if page_has_content
                         && outer_height > remaining + 0.5
