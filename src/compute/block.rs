@@ -1855,8 +1855,20 @@ fn perform_final_layout_on_in_flow_children(
             // start at its border box, so only the remaining depth is passed down. It begins at
             // the fragmentainer's start only when this block does and nothing precedes it here.
             let used_block_size = (committed_y_offset - resolved_content_box_inset.top).max(0.0);
+            // A collapsed margin between preceding content and this child moves the child's
+            // border box down without being part of `committed_y_offset`. It still consumes
+            // room in this fragmentainer, so subtract it before handing the child the remaining
+            // depth; otherwise the child lays out to the page edge and then shifts past it.
+            let consumes_margin = item.is_in_same_bfc
+                && (!is_collapsing_with_first_margin_set || !own_margins_collapse_with_children.start);
+            let pending_margin = if consumes_margin {
+                active_collapsible_margin_set.resolve()
+            } else {
+                0.0
+            };
             let child_fragmentainer = fragmentainer.map(|mut fragmentainer| {
-                fragmentainer.block_size = (fragmentainer.block_size - used_block_size).max(0.0);
+                fragmentainer.block_size =
+                    (fragmentainer.block_size - used_block_size - pending_margin).max(0.0);
                 fragmentainer.is_first = fragmentainer.is_first && used_block_size <= 0.5;
                 fragmentainer
             });
@@ -1909,7 +1921,7 @@ fn perform_final_layout_on_in_flow_children(
                 }
             }
 
-            let inputs = LayoutInput {
+            let mut inputs = LayoutInput {
                 run_mode,
                 sizing_mode: SizingMode::InherentSize,
                 axis: RequestedAxis::Both,
@@ -1937,38 +1949,82 @@ fn perform_final_layout_on_in_flow_children(
             // border-top. Added to the parent's contribution once the child's position is known.
             #[cfg(feature = "float_layout")]
             let mut child_float_contribution = f32::NEG_INFINITY;
+            #[cfg(feature = "float_layout")]
+            let mut child_top_adjoining_floats = [false, false];
+            #[cfg(feature = "float_layout")]
+            let initial_float_state = block_ctx.save_float_state();
 
-            let mut item_layout = if item.is_in_same_bfc {
-                // Replaced elements may not have a known width (they are sized by their
-                // measure function rather than stretch-sized)
-                let width = known_dimensions.width.unwrap_or(stretch_width).max(item.padding_border_sum.width);
+            // A child's own top margin can exceed the preceding collapsed margin (and a
+            // wrapper's top margin may itself come from its first child). The first layout
+            // cannot know that margin, so if the child's border box would cross the
+            // fragmentainer limit once the real margin is applied, lay it out once more with
+            // the margin taken out of its available depth instead of letting its lines spill
+            // past the page edge.
+            let mut attempt = 0u8;
+            let mut item_layout;
+            let mut top_margin_set;
+            let mut bottom_margin_set;
+            loop {
+                item_layout = if item.is_in_same_bfc {
+                    // Replaced elements may not have a known width (they are sized by their
+                    // measure function rather than stretch-sized)
+                    let width = known_dimensions.width.unwrap_or(stretch_width).max(item.padding_border_sum.width);
 
-                // TODO: account for auto margins
-                let inset_left = item_non_auto_margin.left + content_box_inset.left;
-                let inset_right = container_outer_width - width - inset_left;
-                let insets = [inset_left, inset_right];
+                    // TODO: account for auto margins
+                    let inset_left = item_non_auto_margin.left + content_box_inset.left;
+                    let inset_right = container_outer_width - width - inset_left;
+                    let insets = [inset_left, inset_right];
 
-                // Compute child layout. The child's position is estimated from its top margin collapsed with
-                // the preceding margins (the child's own collapsed-through margins are not yet known).
-                let estimated_y = committed_y_offset
-                    + active_collapsible_margin_set.collapse_with_margin(item_non_auto_margin.top).resolve();
-                let mut child_block_ctx = block_ctx.sub_context(estimated_y.max(clear_pos), insets);
-                let output = tree.compute_block_child_layout(item.node_id, inputs, Some(&mut child_block_ctx));
+                    // Compute child layout. The child's position is estimated from its top margin collapsed with
+                    // the preceding margins (the child's own collapsed-through margins are not yet known).
+                    let estimated_y = committed_y_offset
+                        + active_collapsible_margin_set.collapse_with_margin(item_non_auto_margin.top).resolve();
+                    let mut child_block_ctx = block_ctx.sub_context(estimated_y.max(clear_pos), insets);
+                    let output = tree.compute_block_child_layout(item.node_id, inputs, Some(&mut child_block_ctx));
 
-                // Extract float contribution from child block context
-                #[cfg(feature = "float_layout")]
+                    // Extract float contribution from child block context
+                    #[cfg(feature = "float_layout")]
+                    {
+                        child_float_contribution = child_block_ctx.floated_content_height_contribution();
+                        child_top_adjoining_floats = child_block_ctx.top_adjoining_floats();
+                    }
+
+                    output
+                } else {
+                    tree.compute_child_layout(item.node_id, inputs)
+                };
+                top_margin_set = item_layout.top_margin.collapse_with_margin(item_margin.top.unwrap_or(0.0));
+                bottom_margin_set = item_layout.bottom_margin.collapse_with_margin(item_margin.bottom.unwrap_or(0.0));
+
+                if attempt == 0
+                    && fragmentainer.is_some()
+                    && consumes_margin
+                    && !item.position.is_out_of_flow()
+                    && !item_is_float
                 {
-                    child_float_contribution = child_block_ctx.floated_content_height_contribution();
-                    let child_top_adjoining_floats = child_block_ctx.top_adjoining_floats();
-                    // Floats placed while the position of the child's top margin strut was unresolved
-                    // also adjoin this block's current strut
-                    block_ctx.merge_adjoining_floats(child_top_adjoining_floats);
+                    let collapsed_before =
+                        active_collapsible_margin_set.collapse_with_set(top_margin_set).resolve();
+                    let extra_margin = collapsed_before - pending_margin;
+                    let overflows_with_margin = fragment_limit.is_some_and(|limit| {
+                        committed_y_offset + collapsed_before + item_layout.size.height > limit + 0.5
+                    });
+                    if extra_margin.abs() > 0.5
+                        && (item_layout.break_token.is_some() || overflows_with_margin)
+                    {
+                        #[cfg(feature = "float_layout")]
+                        block_ctx.restore_float_state(initial_float_state.clone());
+                        inputs.fragmentainer = inputs.fragmentainer.map(|mut fragmentainer| {
+                            fragmentainer.block_size = (fragmentainer.block_size - extra_margin).max(0.0);
+                            fragmentainer
+                        });
+                        attempt += 1;
+                        continue;
+                    }
                 }
-
-                output
-            } else {
-                tree.compute_child_layout(item.node_id, inputs)
-            };
+                break;
+            }
+            #[cfg(feature = "float_layout")]
+            block_ctx.merge_adjoining_floats(child_top_adjoining_floats);
             item.oof_candidates = item_layout.oof_candidates.take();
             let item_break_token = item_layout.break_token;
             let item_page_name = item_layout.page_name;
@@ -2007,9 +2063,6 @@ fn perform_final_layout_on_in_flow_children(
                     break;
                 }
             }
-
-            let top_margin_set = item_layout.top_margin.collapse_with_margin(item_margin.top.unwrap_or(0.0));
-            let bottom_margin_set = item_layout.bottom_margin.collapse_with_margin(item_margin.bottom.unwrap_or(0.0));
 
             // Expand auto margins to fill available space
             // Note: Vertical auto-margins for relatively positioned block items simply resolve to 0.
