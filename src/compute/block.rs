@@ -1459,8 +1459,13 @@ fn perform_final_layout_on_in_flow_children(
                 .margin
                 .map(|margin| margin.resolve_to_option(container_inner_width, |val, basis| tree.calc(val, basis)));
             // Fragmentation truncates the margin at a break: a continuation does not pay
-            // its block-start margin again on the next fragmentainer.
-            if this_child_token.is_some() {
+            // its block-start margin again on the next fragmentainer, and the first box after a
+            // break owned by this container starts at the fragmentainer's block-start edge.
+            let resumed_after_break = this_child_token.is_some()
+                || (incoming_token
+                    .is_some_and(|token| token.node == node_id)
+                    && item_index == resume_index);
+            if resumed_after_break {
                 item_margin.top = Some(0.0);
             }
             let item_non_auto_margin = item_margin.map(|m| m.unwrap_or(0.0));
@@ -1854,7 +1859,21 @@ fn perform_final_layout_on_in_flow_children(
             // The child continues in the space this fragmentainer has left. Its own coordinates
             // start at its border box, so only the remaining depth is passed down. It begins at
             // the fragmentainer's start only when this block does and nothing precedes it here.
-            let used_block_size = (committed_y_offset - resolved_content_box_inset.top).max(0.0);
+            // A block-start margin between siblings is outside the child's border box but still
+            // consumes fragmentainer depth; a margin that collapses through this container's
+            // start escapes to its parent and is accounted for there.
+            let margin_before_child = if resumed_after_break || !item.is_in_same_bfc {
+                0.0
+            } else if !is_collapsing_with_first_margin_set || !own_margins_collapse_with_children.start {
+                active_collapsible_margin_set
+                    .collapse_with_margin(item_margin.top.unwrap_or(0.0))
+                    .resolve()
+                    .max(0.0)
+            } else {
+                0.0
+            };
+            let base_used_block_size = (committed_y_offset - resolved_content_box_inset.top).max(0.0);
+            let used_block_size = base_used_block_size + margin_before_child;
             let child_fragmentainer = fragmentainer.map(|mut fragmentainer| {
                 fragmentainer.block_size = (fragmentainer.block_size - used_block_size).max(0.0);
                 fragmentainer.is_first = fragmentainer.is_first && used_block_size <= 0.5;
@@ -1909,7 +1928,7 @@ fn perform_final_layout_on_in_flow_children(
                 }
             }
 
-            let inputs = LayoutInput {
+            let mut inputs = LayoutInput {
                 run_mode,
                 sizing_mode: SizingMode::InherentSize,
                 axis: RequestedAxis::Both,
@@ -1952,19 +1971,67 @@ fn perform_final_layout_on_in_flow_children(
                 // the preceding margins (the child's own collapsed-through margins are not yet known).
                 let estimated_y = committed_y_offset
                     + active_collapsible_margin_set.collapse_with_margin(item_non_auto_margin.top).resolve();
-                let mut child_block_ctx = block_ctx.sub_context(estimated_y.max(clear_pos), insets);
-                let output = tree.compute_block_child_layout(item.node_id, inputs, Some(&mut child_block_ctx));
-
-                // Extract float contribution from child block context
                 #[cfg(feature = "float_layout")]
-                {
-                    child_float_contribution = child_block_ctx.floated_content_height_contribution();
-                    let child_top_adjoining_floats = child_block_ctx.top_adjoining_floats();
+                let mut final_adjoining_floats = None;
+                let mut output = {
+                    let mut child_block_ctx = block_ctx.sub_context(estimated_y.max(clear_pos), insets);
+                    let output = tree.compute_block_child_layout(item.node_id, inputs, Some(&mut child_block_ctx));
+                    #[cfg(feature = "float_layout")]
+                    {
+                        child_float_contribution = child_block_ctx.floated_content_height_contribution();
+                        final_adjoining_floats = Some(child_block_ctx.top_adjoining_floats());
+                    }
+                    output
+                };
+                // A block child's own top margin can collapse with its first descendant's, which
+                // is only known after laying the child out. On a fragmented page that collapsed
+                // margin still sits between the fragmentainer's block-start edge and the child,
+                // so a first pass that under-counted it gave the child more room than the page
+                // has. Re-lay the child once with the corrected remaining depth.
+                if let Some(fragmentainer) = fragmentainer {
+                    let collapse_into_parent =
+                        is_collapsing_with_first_margin_set && own_margins_collapse_with_children.start;
+                    if !collapse_into_parent && !resumed_after_break {
+                        let top_margin_set = output
+                            .top_margin
+                            .collapse_with_margin(item_margin.top.unwrap_or(0.0));
+                        let actual_margin = active_collapsible_margin_set
+                            .collapse_with_set(top_margin_set)
+                            .resolve()
+                            .max(0.0);
+                        if actual_margin > margin_before_child + 0.01 {
+                            let mut retry_inputs = inputs;
+                            let mut retry_fragmentainer = fragmentainer;
+                            let used = base_used_block_size + actual_margin;
+                            retry_fragmentainer.block_size =
+                                (fragmentainer.block_size - used).max(0.0);
+                            retry_fragmentainer.is_first = fragmentainer.is_first && used <= 0.5;
+                            retry_inputs.fragmentainer = Some(retry_fragmentainer);
+                            output = {
+                                let mut child_block_ctx =
+                                    block_ctx.sub_context(estimated_y.max(clear_pos), insets);
+                                let output = tree.compute_block_child_layout(
+                                    item.node_id,
+                                    retry_inputs,
+                                    Some(&mut child_block_ctx),
+                                );
+                                #[cfg(feature = "float_layout")]
+                                {
+                                    child_float_contribution =
+                                        child_block_ctx.floated_content_height_contribution();
+                                    final_adjoining_floats = Some(child_block_ctx.top_adjoining_floats());
+                                }
+                                output
+                            };
+                        }
+                    }
+                }
+                #[cfg(feature = "float_layout")]
+                if let Some(child_top_adjoining_floats) = final_adjoining_floats {
                     // Floats placed while the position of the child's top margin strut was unresolved
                     // also adjoin this block's current strut
                     block_ctx.merge_adjoining_floats(child_top_adjoining_floats);
                 }
-
                 output
             } else {
                 tree.compute_child_layout(item.node_id, inputs)
